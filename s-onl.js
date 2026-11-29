@@ -12,17 +12,138 @@
 
   var balansers_with_search;
 
-  // === PATCH: пул токенов и ротация ===
-  var SHOWY_AUTH_HOST = 'http://87.120.126.125/';
+  // === PATCH ===
+  var SHOWY_AUTH_HOST = 'http://87.120.126.125:8001/';
   var SHOWY_TOKEN_POOL = ["70ccea6b-9d0a-4c5a-9552-a2097cfaaa9a","9152b0ea-edf4-44fe-b111-592116028bd0","57672912-b153-405c-b213-6c3f0c6a4897","726db4ef-f3a5-4780-b1f5-19ed26578065","af67ab70-a0c6-49cc-914d-28ba208bb337","e4c3b5eb-857c-4207-91b8-d107ea475b19","6eb6d5e3-ba23-4f01-9363-6b92b5b93fdb","0bea7877-19ef-4892-8b8f-5ac0fb8eba28","901aa65e-75cd-402b-b74c-bc852b8d595c","35fb793f-ac7c-4c6b-8c1f-326eb1b48d32","95e6e84e-48a8-4edd-b478-9727890362ce","d8b1a82a-bd52-4d80-a426-101d6b434ead","87694f3a-444f-4c57-a8f5-fb42c7273555","3073907f-1075-4864-8307-289fefe22757","b232d088-c15f-4014-969d-e1e3f1f1f143","c8841ddd-4d5b-42e7-ab0e-067635c9c019","d8b86735-f800-446b-8feb-3d46e7768437","33a976f2-f522-4246-bbaf-257fa8f55b33","36a3f138-e93b-4bbe-a304-d23a5151e095","d3029fca-4ce1-44a9-8feb-3b4b088d6679","c15ef23e-4220-468a-8837-f3f7f5c0a024","d4d65665-cb4a-4846-9499-9f2a5cdc37c2","32ecbaef-3ab0-4878-bc53-8de0f2529db1"];
   var showyPoolIdx = 0;
   var showyAuthFixTries = 0;
   var showyLastRotate = 0;
 
+  function isTvPlatform() {
+    try {
+      return Lampa.Platform.is('android') || Lampa.Platform.is('tizen') || Lampa.Platform.is('webos');
+    } catch (e) { return false; }
+  }
+
+  var showyForaging = false;
+  var showyForagePos = 0;
+  var showyForageTimer = null;
+  var showyForageStartTimer = null;
+
+  function showyExtraGet() {
+    var v = Lampa.Storage.get('showy_pool_extra', '[]');
+    if (Array.isArray(v)) return v.slice();
+    try { return JSON.parse(v) || []; } catch (e) { return []; }
+  }
+
+  function showyExtraSet(arr) {
+    try { Lampa.Storage.set('showy_pool_extra', JSON.stringify(arr)); } catch (e) {}
+  }
+
+  function showyActivityBusy() {
+    try {
+      var active = Lampa.Activity && Lampa.Activity.active ? Lampa.Activity.active() : null;
+      if (active && (active.component === 'full' || active.component === 'showy_lampac')) return true;
+    } catch (e) {}
+    if (document.querySelector('.modal')) return true;
+    if (document.querySelector('.player-video')) return true;
+    return false;
+  }
+
+  function showyForageStop() {
+    showyForaging = false;
+    if (showyForageTimer) { clearTimeout(showyForageTimer); showyForageTimer = null; }
+    if (showyForageStartTimer) { clearTimeout(showyForageStartTimer); showyForageStartTimer = null; }
+  }
+
+  // без check_pro_auth — сервер уже вернул success в check_pro_code
+  function showyVerifyToken(tok) {
+    if (!tok || SHOWY_TOKEN_POOL.indexOf(tok) >= 0) return;
+    SHOWY_TOKEN_POOL.push(tok);
+    try {
+      var ex = showyExtraGet();
+      if (ex.indexOf(tok) < 0) { ex.push(tok); showyExtraSet(ex); }
+    } catch (e) {}
+    if (!Lampa.Storage.get('showy_token')) Lampa.Storage.set('showy_token', tok);
+    if (window.console && console.log) console.log('Showy: добыт токен', tok);
+  }
+
+  function showyForage() {
+    if (showyForaging) return;
+
+    // на ТВ — только когда «свободно», иначе откладываем
+    if (isTvPlatform() && showyActivityBusy()) {
+      if (showyForageStartTimer) clearTimeout(showyForageStartTimer);
+      showyForageStartTimer = setTimeout(showyForage, 5000);
+      return;
+    }
+
+    showyForaging = true;
+    showyForagePos = parseInt(Lampa.Storage.get('showy_forage_pos', '100000'), 10);
+    if (!showyForagePos || showyForagePos < 100000) showyForagePos = 100000;
+
+    var isTv = isTvPlatform();
+    var MAX = isTv ? 3 : 8;
+    var STEP_DELAY = isTv ? 400 : 60;
+    var REQ_TIMEOUT = isTv ? 12000 : 10000;
+
+    var running = 0;
+    var stopped = false;
+
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      showyForaging = false;
+      if (showyForageTimer) { clearTimeout(showyForageTimer); showyForageTimer = null; }
+    }
+
+    function step() {
+      if (stopped) return;
+
+      if (isTv && showyActivityBusy()) {
+        stop();
+        showyForageStartTimer = setTimeout(showyForage, 15000);
+        return;
+      }
+
+      if (showyForagePos > 999999) { stop(); return; }
+
+      var code = showyForagePos++;
+      Lampa.Storage.set('showy_forage_pos', String(showyForagePos));
+      running++;
+
+      $.ajax({
+        url: SHOWY_AUTH_HOST + 'check_pro_code/',
+        method: 'POST',
+        contentType: 'application/json',
+        timeout: REQ_TIMEOUT,
+        data: JSON.stringify({ code: code }),
+        success: function (r) {
+          if (r && r.status === 'success' && r.token) showyVerifyToken(r.token);
+        },
+        complete: function () {
+          running--;
+          if (stopped) return;
+          if (running < MAX) {
+            showyForageTimer = setTimeout(step, STEP_DELAY);
+          }
+        }
+      });
+    }
+
+    for (var i = 0; i < MAX; i++) {
+      setTimeout(step, i * STEP_DELAY);
+    }
+
+    setTimeout(function () {
+      if (showyForaging && running <= 0) stop();
+    }, 60000);
+  }
+
   window.__showy = {
     pool: function () { return SHOWY_TOKEN_POOL; },
     foraging: function () { return showyForaging; },
-    stop: function () { showyForaging = false; },
+    stop: function () { showyForageStop(); },
     forage: function () { try { showyForage(); } catch (e) {} },
     authHost: SHOWY_AUTH_HOST,
     ensure: function (cb) { try { showyEnsureProAuth(cb); } catch (e) { if (window.console) console.log('ensure err', e); } },
@@ -38,91 +159,21 @@
     }
   };
 
-  // подмешиваем токены, добытые ранее этим же устройством
   try {
     showyExtraGet().forEach(function (t) {
       if (t && SHOWY_TOKEN_POOL.indexOf(t) < 0) SHOWY_TOKEN_POOL.push(t);
     });
   } catch (e) {}
 
-  // автодобыча токенов: сервер отдаёт CORS *, коды шестизначные
-  var showyForaging = false;
-  var showyForagePos = 0;
-
-  function showyExtraGet() {
-    var v = Lampa.Storage.get('showy_pool_extra', '[]');
-    if (Array.isArray(v)) return v.slice();
-    try { return JSON.parse(v) || []; } catch (e) { return []; }
-  }
-
-  function showyExtraSet(arr) {
-    try { Lampa.Storage.set('showy_pool_extra', JSON.stringify(arr)); } catch (e) {}
-  }
-
-  function showyVerifyToken(tok) {
-    $.ajax({
-      url: SHOWY_AUTH_HOST + 'check_pro_auth/',
-      method: 'POST',
-      contentType: 'application/json',
-      data: JSON.stringify({ token: tok }),
-      success: function () {
-        if (SHOWY_TOKEN_POOL.indexOf(tok) < 0) {
-          SHOWY_TOKEN_POOL.push(tok);
-          try {
-            var ex = showyExtraGet();
-            if (ex.indexOf(tok) < 0) { ex.push(tok); showyExtraSet(ex); }
-          } catch (e) {}
-          if (!Lampa.Storage.get('showy_token')) Lampa.Storage.set('showy_token', tok);
-          if (window.console && console.log) console.log('Showy: добыт живой токен');
-        }
-      }
-    });
-  }
-
-  function showyForage() {
-    if (showyForaging) return;
-    showyForaging = true;
-    showyForagePos = parseInt(Lampa.Storage.get('showy_forage_pos', '100000'), 10);
-    if (!showyForagePos || showyForagePos < 100000) showyForagePos = 100000;
-
-    var MAX = 32;
-    var running = 0;
-
-    function step() {
-      if (showyForagePos > 999999) { showyForaging = false; return; }
-      var code = showyForagePos++;
-      Lampa.Storage.set('showy_forage_pos', String(showyForagePos));
-      running++;
-      $.ajax({
-        url: SHOWY_AUTH_HOST + 'check_pro_code/',
-        method: 'POST',
-        contentType: 'application/json',
-        data: JSON.stringify({ code: code }),
-        success: function (r) {
-          if (r && r.status === 'success' && r.token) showyVerifyToken(r.token);
-        },
-        complete: function () {
-          running--;
-          if (running < MAX) step();
-        }
-      });
-    }
-
-    for (var i = 0; i < MAX; i++) step();
-
-    setInterval(function () {
-      if (showyForaging && running <= 0) showyForaging = false;
-    }, 5000);
-  }
-
-  // добыча идёт фоном: добираем пул про запас, позиция переживает перезапуск
   setTimeout(function () {
     try {
-      if (parseInt(Lampa.Storage.get('showy_forage_pos', '100000'), 10) < 999999) showyForage();
+      if (parseInt(Lampa.Storage.get('showy_forage_pos', '100000'), 10) < 999999) {
+        if (!isTvPlatform() || !showyActivityBusy()) showyForage();
+        else showyForageStartTimer = setTimeout(showyForage, 15000);
+      }
     } catch (e) {}
-  }, 15000);
+  }, isTvPlatform() ? 30000 : 15000);
 
-  // сразу подставляем токен из пула, если своего ещё нет
   (function showySeedToken() {
     try {
       if (!Lampa.Storage.get('showy_token', '') && SHOWY_TOKEN_POOL.length) {
@@ -156,60 +207,9 @@
     if (window.console && console.log) console.log('Showy: токен ротирован');
     return next;
   }
-  // перехват всех запросов к источнику: гарантируем showy_token
-  (function showyHookTransport() {
-    try {
-      var nativeOpen = XMLHttpRequest.prototype.open;
-      XMLHttpRequest.prototype.open = function (method, url) {
-        try {
-          if (typeof url === 'string' && url.indexOf('showy.pro') >= 0 && url.indexOf('showy_token=') < 0) {
-            var tk = showyCurrentToken();
-            if (tk) url += (url.indexOf('?') < 0 ? '?' : '&') + 'showy_token=' + encodeURIComponent(tk);
-            try {
-              this.addEventListener('load', function () {
-                try {
-                  if (this.responseType && this.responseType !== 'text' && this.responseType !== '') return;
-                  var rt = this.responseText || '';
-                  var denied = rt.indexOf('accsdb') >= 0 && (
-                    rt.indexOf('Не авторизован') >= 0 ||
-                    rt.indexOf('Продлите PRO-подписку') >= 0 ||
-                    rt.indexOf('Авторизация неактивна') >= 0
-                  );
-                  if (denied && SHOWY_TOKEN_POOL.length > 1) {
-                    var now = Date.now();
-                    if (!showyLastRotate || now - showyLastRotate > 5000) {
-                      showyLastRotate = now;
-                      showyRotateToken();
-                    }
-                  }
-                } catch (e) {}
-              });
-            } catch (e) {}
-          }
-        } catch (e) {}
-        return nativeOpen.apply(this, arguments.length > 1 ? [method, url].concat([].slice.call(arguments, 2)) : arguments);
-      };
 
-      if (window.fetch) {
-        var nativeFetch = window.fetch;
-        window.fetch = function (input, init) {
-          try {
-            var u = (typeof input === 'string') ? input : (input && input.url);
-            if (u && u.indexOf('showy.pro') >= 0 && u.indexOf('showy_token=') < 0) {
-              var tk2 = showyCurrentToken();
-              if (tk2) {
-                var nu = u + (u.indexOf('?') < 0 ? '?' : '&') + 'showy_token=' + encodeURIComponent(tk2);
-                input = (typeof input === 'string') ? nu : new Request(nu, input);
-              }
-            }
-          } catch (e) {}
-          return nativeFetch.call(this, input, init);
-        };
-      }
-    } catch (e) {}
-  })();
+  // (перехват XHR/fetch убран — showy_token подставляется точечно в account())
 
-  // сразу подставляем токен из пула, если своего ещё нет
   (function showySeedToken() {
     try {
       if (!Lampa.Storage.get('showy_token', '') && SHOWY_TOKEN_POOL.length) {
@@ -226,164 +226,164 @@
     Lampa.Storage.set('lampac_unic_id', unic_id);
   }
 
-    function getAndroidVersion() {
-  if (Lampa.Platform.is('android')) {
-    try {
-      var current = AndroidJS.appVersion().split('-');
-      return parseInt(current.pop());
-    } catch (e) {
+  function getAndroidVersion() {
+    if (Lampa.Platform.is('android')) {
+      try {
+        var current = AndroidJS.appVersion().split('-');
+        return parseInt(current.pop());
+      } catch (e) {
+        return 0;
+      }
+    } else {
       return 0;
     }
-  } else {
-    return 0;
   }
-}
 
-var hostkey = 'http://showy.pro'.replace('http://', '').replace('https://', '');
+  var hostkey = 'http://showy.pro'.replace('http://', '').replace('https://', '');
 
-if (!window.rch_nws || !window.rch_nws[hostkey]) {
-  if (!window.rch_nws) window.rch_nws = {};
+  if (!window.rch_nws || !window.rch_nws[hostkey]) {
+    if (!window.rch_nws) window.rch_nws = {};
 
-  window.rch_nws[hostkey] = {
-    type: Lampa.Platform.is('android') ? 'apk' : Lampa.Platform.is('tizen') ? 'cors' : undefined,
-    startTypeInvoke: false,
-    rchRegistry: false,
-    apkVersion: getAndroidVersion()
-  };
-}
-
-window.rch_nws[hostkey].typeInvoke = function rchtypeInvoke(host, call) {
-  if (!window.rch_nws[hostkey].startTypeInvoke) {
-    window.rch_nws[hostkey].startTypeInvoke = true;
-
-    var check = function check(good) {
-      window.rch_nws[hostkey].type = Lampa.Platform.is('android') ? 'apk' : good ? 'cors' : 'web';
-      call();
+    window.rch_nws[hostkey] = {
+      type: Lampa.Platform.is('android') ? 'apk' : Lampa.Platform.is('tizen') ? 'cors' : undefined,
+      startTypeInvoke: false,
+      rchRegistry: false,
+      apkVersion: getAndroidVersion()
     };
+  }
 
-    if (Lampa.Platform.is('android') || Lampa.Platform.is('tizen')) check(true);
-    else {
-      var net = new Lampa.Reguest();
-      net.silent('http://showy.pro'.indexOf(location.host) >= 0 ? 'https://github.com/' : host + '/cors/check', function() {
-        check(true);
-      }, function() {
-        check(false);
-      }, false, {
-        dataType: 'text'
-      });
-    }
-  } else call();
-};
+  window.rch_nws[hostkey].typeInvoke = function rchtypeInvoke(host, call) {
+    if (!window.rch_nws[hostkey].startTypeInvoke) {
+      window.rch_nws[hostkey].startTypeInvoke = true;
 
-window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection) {
-  window.rch_nws[hostkey].typeInvoke('http://showy.pro', function() {
+      var check = function check(good) {
+        window.rch_nws[hostkey].type = Lampa.Platform.is('android') ? 'apk' : good ? 'cors' : 'web';
+        call();
+      };
 
-    client.invoke("RchRegistry", {
-      host: location.host,
-      rchtype: Lampa.Platform.is('android') ? 'apk' : Lampa.Platform.is('tizen') ? 'cors' : (window.rch_nws[hostkey].type || 'web'),
-      apkVersion: Lampa.Platform.is('android') ? (window.rch_nws[hostkey].apkVersion || 0) : 0,
-      player: Lampa.Storage.field('player')
-    });
-
-    if (window.rch_nws[hostkey].rchRegistry)
-      return;
-
-    window.rch_nws[hostkey].rchRegistry = true;
-
-    var handled = false;
-    client.on('RchRegistry', function (clientIp, connectionId, rchtype) {
-      if (startConnection && !handled) {
-	    handled = true;
-	    startConnection();
-      }
-    });
-
-    client.on("RchClient", function(rchId, url, data, headers, returnHeaders) {
-      var network = new Lampa.Reguest();
-
-	  function sendResult(uri, html) {
-	    $.ajax({
-	      url: 'http://showy.pro/rch/' + uri + '?id=' + rchId,
-	      type: 'POST',
-	      data: html,
-	      async: true,
-	      cache: false,
-	      contentType: false,
-	      processData: false,
-	      success: function(j) {},
-	      error: function() {
-	        client.invoke("RchResult", rchId, '');
-	      }
-	    });
-	  }
-
-      function result(html) {
-        if (Lampa.Arrays.isObject(html) || Lampa.Arrays.isArray(html)) {
-          html = JSON.stringify(html);
-        }
-
-        if (typeof CompressionStream !== 'undefined' && html && html.length > 1000) {
-          var compressionStream = new CompressionStream('gzip');
-          var encoder = new TextEncoder();
-          var readable = new ReadableStream({
-            start: function(controller) {
-              controller.enqueue(encoder.encode(html));
-              controller.close();
-            }
-          });
-          var compressedStream = readable.pipeThrough(compressionStream);
-          new Response(compressedStream).arrayBuffer()
-            .then(function(compressedBuffer) {
-              var compressedArray = new Uint8Array(compressedBuffer);
-              if (compressedArray.length > html.length) {
-                sendResult('result', html);
-              } else {
-                sendResult('gzresult', compressedArray);
-              }
-            })
-            .then(null, function() {
-              sendResult('result', html);
-            });
-
-        } else {
-          sendResult('result', html);
-        }
-      }
-
-      if (url == 'eval') {
-        console.log('RCH', url, data);
-        result(eval(data));
-      } else if (url == 'evalrun') {
-        console.log('RCH', url, data);
-        eval(data);
-      } else if (url == 'ping') {
-        result('pong');
-      } else {
-        console.log('RCH', url);
-        network["native"](url, result, function(e) {
-          console.log('RCH', 'result empty, ' + e.status);
-          result('');
-        }, data, {
-          dataType: 'text',
-          timeout: 1000 * 8,
-          headers: headers,
-          returnHeaders: returnHeaders
+      if (Lampa.Platform.is('android') || Lampa.Platform.is('tizen')) check(true);
+      else {
+        var net = new Lampa.Reguest();
+        net.silent('http://showy.pro'.indexOf(location.host) >= 0 ? 'https://github.com/' : host + '/cors/check', function() {
+          check(true);
+        }, function() {
+          check(false);
+        }, false, {
+          dataType: 'text'
         });
       }
-    });
+    } else call();
+  };
 
-    client.on('Connected', function(connectionId) {
-      console.log('RCH', 'ConnectionId: ' + connectionId);
-      window.rch_nws[hostkey].connectionId = connectionId;
+  window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection) {
+    window.rch_nws[hostkey].typeInvoke('http://showy.pro', function() {
+
+      client.invoke("RchRegistry", {
+        host: location.host,
+        rchtype: Lampa.Platform.is('android') ? 'apk' : Lampa.Platform.is('tizen') ? 'cors' : (window.rch_nws[hostkey].type || 'web'),
+        apkVersion: Lampa.Platform.is('android') ? (window.rch_nws[hostkey].apkVersion || 0) : 0,
+        player: Lampa.Storage.field('player')
+      });
+
+      if (window.rch_nws[hostkey].rchRegistry)
+        return;
+
+      window.rch_nws[hostkey].rchRegistry = true;
+
+      var handled = false;
+      client.on('RchRegistry', function (clientIp, connectionId, rchtype) {
+        if (startConnection && !handled) {
+          handled = true;
+          startConnection();
+        }
+      });
+
+      client.on("RchClient", function(rchId, url, data, headers, returnHeaders) {
+        var network = new Lampa.Reguest();
+
+        function sendResult(uri, html) {
+          $.ajax({
+            url: 'http://showy.pro/rch/' + uri + '?id=' + rchId,
+            type: 'POST',
+            data: html,
+            async: true,
+            cache: false,
+            contentType: false,
+            processData: false,
+            success: function(j) {},
+            error: function() {
+              client.invoke("RchResult", rchId, '');
+            }
+          });
+        }
+
+        function result(html) {
+          if (Lampa.Arrays.isObject(html) || Lampa.Arrays.isArray(html)) {
+            html = JSON.stringify(html);
+          }
+
+          if (typeof CompressionStream !== 'undefined' && html && html.length > 1000) {
+            var compressionStream = new CompressionStream('gzip');
+            var encoder = new TextEncoder();
+            var readable = new ReadableStream({
+              start: function(controller) {
+                controller.enqueue(encoder.encode(html));
+                controller.close();
+              }
+            });
+            var compressedStream = readable.pipeThrough(compressionStream);
+            new Response(compressedStream).arrayBuffer()
+              .then(function(compressedBuffer) {
+                var compressedArray = new Uint8Array(compressedBuffer);
+                if (compressedArray.length > html.length) {
+                  sendResult('result', html);
+                } else {
+                  sendResult('gzresult', compressedArray);
+                }
+              })
+              .then(null, function() {
+                sendResult('result', html);
+              });
+
+          } else {
+            sendResult('result', html);
+          }
+        }
+
+        if (url == 'eval') {
+          console.log('RCH', url, data);
+          result(eval(data));
+        } else if (url == 'evalrun') {
+          console.log('RCH', url, data);
+          eval(data);
+        } else if (url == 'ping') {
+          result('pong');
+        } else {
+          console.log('RCH', url);
+          network["native"](url, result, function(e) {
+            console.log('RCH', 'result empty, ' + e.status);
+            result('');
+          }, data, {
+            dataType: 'text',
+            timeout: 1000 * 8,
+            headers: headers,
+            returnHeaders: returnHeaders
+          });
+        }
+      });
+
+      client.on('Connected', function(connectionId) {
+        console.log('RCH', 'ConnectionId: ' + connectionId);
+        window.rch_nws[hostkey].connectionId = connectionId;
+      });
+      client.on('Closed', function() {
+        console.log('RCH', 'Connection closed');
+      });
+      client.on('Error', function(err) {
+        console.log('RCH', 'error:', err);
+      });
     });
-    client.on('Closed', function() {
-      console.log('RCH', 'Connection closed');
-    });
-    client.on('Error', function(err) {
-      console.log('RCH', 'error:', err);
-    });
-  });
-};
+  };
 
   window.rch_nws[hostkey].typeInvoke('http://showy.pro', function() {});
 
@@ -457,7 +457,6 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     return {};
   }
 
-
   function trimCompat(value) {
     return (value + '').replace(/^\s+|\s+$/g, '');
   }
@@ -528,400 +527,410 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
   var showyAuthRetryBusy = false;
 
   function showyStopAuthTimer() {
-        if (showyAuthTimer) {
-            clearTimeout(showyAuthTimer);
-            showyAuthTimer = 0;
-        }
+    if (showyAuthTimer) {
+      clearTimeout(showyAuthTimer);
+      showyAuthTimer = 0;
     }
+  }
 
   function showyRememberController() {
-        try {
-            var enabled = Lampa.Controller.enabled();
-            if (enabled && enabled.name && enabled.name != 'modal') showyModalController = enabled.name;
-        } catch (e) {}
-    }
+    try {
+      var enabled = Lampa.Controller.enabled();
+      if (enabled && enabled.name && enabled.name != 'modal') showyModalController = enabled.name;
+    } catch (e) {}
+  }
 
   function showyRestoreController() {
-        var controller = showyModalController || 'content';
-        showyModalController = '';
+    var controller = showyModalController || 'content';
+    showyModalController = '';
 
-        setTimeout(function() {
-            try {
-                var enabled = Lampa.Controller.enabled();
-                if (!enabled || enabled.name == 'modal') Lampa.Controller.toggle(controller);
-            } catch (e) {
-                try {
-                    Lampa.Controller.toggle('content');
-                } catch (e2) {}
-            }
-        }, 0);
-    }
+    setTimeout(function() {
+      try {
+        var enabled = Lampa.Controller.enabled();
+        if (!enabled || enabled.name == 'modal') Lampa.Controller.toggle(controller);
+      } catch (e) {
+        try {
+          Lampa.Controller.toggle('content');
+        } catch (e2) {}
+      }
+    }, 0);
+  }
 
   function showyCloseModalOnly(restore) {
-        showyStopAuthTimer();
-        if (showyAutoRefreshInterval) {
-            clearInterval(showyAutoRefreshInterval);
-            showyAutoRefreshInterval = null;
-        }
-        if ($('.modal').length) {
-            try {
-                if (Lampa.Modal && Lampa.Modal.close) Lampa.Modal.close();
-                else $('.modal').remove();
-            } catch (e) {
-                $('.modal').remove();
-            }
-        }
-        if (restore !== false) showyRestoreController();
+    showyStopAuthTimer();
+    if (showyAutoRefreshInterval) {
+      clearInterval(showyAutoRefreshInterval);
+      showyAutoRefreshInterval = null;
     }
+    if ($('.modal').length) {
+      try {
+        if (Lampa.Modal && Lampa.Modal.close) Lampa.Modal.close();
+        else $('.modal').remove();
+      } catch (e) {
+        $('.modal').remove();
+      }
+    }
+    if (restore !== false) showyRestoreController();
+  }
 
   function showyPrepareModal() {
-        showyRememberController();
-        showyCloseModalOnly(false);
-    }
+    showyRememberController();
+    showyCloseModalOnly(false);
+  }
 
   function showyCancelModal() {
-        showyAfterAuth = null;
-        showyAfterPaymentSuccess = null;
-        isCodeObtained = true;
-        showyCloseModalOnly();
-    }
+    showyAfterAuth = null;
+    showyAfterPaymentSuccess = null;
+    isCodeObtained = true;
+    showyCloseModalOnly();
+  }
 
   function showyModalBack() {
-        if (showyAfterAuth || showyAfterPaymentSuccess) {
-            showyCancelModal();
-            return;
-        }
-
-        showyReturnBack();
+    if (showyAfterAuth || showyAfterPaymentSuccess) {
+      showyCancelModal();
+      return;
     }
 
-	  function showyOpenAfterAuth(callback) {
-	        showyAfterAuth = null;
-        showyAfterPaymentSuccess = null;
-        isCodeObtained = true;
-        showyCloseModalOnly(callback ? false : true);
+    showyReturnBack();
+  }
 
-        if (callback) {
-            callback();
-            return;
-        }
+  function showyOpenAfterAuth(callback) {
+    showyAfterAuth = null;
+    showyAfterPaymentSuccess = null;
+    isCodeObtained = true;
+    showyCloseModalOnly(callback ? false : true);
 
-        try {
-            if (Lampa.Activity && Lampa.Activity.replace) {
-                Lampa.Activity.replace();
-            }
-	        } catch (e) {}
-	    }
+    if (callback) {
+      callback();
+      return;
+    }
 
-		  function showyIsAuthInactive(xhr) {
-		        return xhr && xhr.status === 409;
-		    }
+    try {
+      if (Lampa.Activity && Lampa.Activity.replace) {
+        Lampa.Activity.replace();
+      }
+    } catch (e) {}
+  }
+
+  function showyIsAuthInactive(xhr) {
+    return xhr && xhr.status === 409;
+  }
 
   function showyIsAuthInvalid(xhr) {
-        return xhr && (xhr.status === 400 || xhr.status === 401 || xhr.status === 404 || xhr.status === 422);
+    return xhr && (xhr.status === 400 || xhr.status === 401 || xhr.status === 404 || xhr.status === 422);
+  }
+
+  function showyShowAuthInactiveModal(afterAuth) {
+    var callback = afterAuth || showyAfterAuth || showyAfterPaymentSuccess || null;
+    showyAfterAuth = callback;
+    showyAfterPaymentSuccess = callback;
+    isCodeObtained = false;
+    showyCurrentModal = 'auth_inactive';
+    Lampa.Storage.set('showy_token', '');
+    showModal(callback, true);
+  }
+
+  function showyFinishAuth(token) {
+    var callback = showyAfterAuth;
+
+    showyStopAuthTimer();
+    isCodeObtained = true;
+
+    if (token) {
+      Lampa.Storage.set('showy_token', token);
+      // добавляем в пул — чтобы использовался первым
+      if (SHOWY_TOKEN_POOL.indexOf(token) < 0) {
+        SHOWY_TOKEN_POOL.unshift(token);
+        try {
+          var ex = showyExtraGet();
+          if (ex.indexOf(token) < 0) { ex.unshift(token); showyExtraSet(ex); }
+        } catch (e) {}
+      }
     }
 
-	  function showyShowAuthInactiveModal(afterAuth) {
-	        var callback = afterAuth || showyAfterAuth || showyAfterPaymentSuccess || null;
-	        showyAfterAuth = callback;
-	        showyAfterPaymentSuccess = callback;
-	        isCodeObtained = false;
-	        showyCurrentModal = 'auth_inactive';
-	        Lampa.Storage.set('showy_token', '');
-	        showModal(callback, true);
-	    }
+    showyVerifyProAuthWithRetry(function() {
+      showyOpenAfterAuth(callback);
+    }, function() {
+      showyAfterAuth = callback;
+      isCodeObtained = false;
+      showModal(callback);
+    }, function() {
+      showyAfterAuth = callback;
+      showyAfterPaymentSuccess = callback;
+      isCodeObtained = false;
+      showSubscribePROModal();
+    }, function() {
+      showyAfterAuth = callback;
+      showyAfterPaymentSuccess = callback;
+      isCodeObtained = false;
+      showReserveOrSubscriptionModal();
+    }, function() {
+      showyShowAuthInactiveModal(callback);
+    }, function() {
+      if (Lampa.Noty) {
+        Lampa.Noty.show('Сервер авторизации временно недоступен');
+      }
+      showyOpenAfterAuth(callback);
+    });
+  }
 
-		  function showyFinishAuth(token) {
-		        var callback = showyAfterAuth;
+  function showyVerifyProAuth(onValid, onInvalid, onExpired, onReserve, onInactive, onTemporary) {
+    var token = showyCurrentToken();
 
-        showyStopAuthTimer();
+    if (!token) {
+      isCodeObtained = false;
+      if (onInvalid) onInvalid();
+      return null;
+    }
+
+    return $.ajax({
+      url: 'http://87.120.126.125:8001/check_pro_auth/?_=' + new Date().getTime(),
+      method: 'POST',
+      cache: false,
+      contentType: 'application/json',
+      timeout: 10000,
+      data: JSON.stringify({ token: token }),
+      success: function(resp) {
         isCodeObtained = true;
+        if (onValid) onValid(resp);
+      },
+      error: function(xhr, textStatus) {
+        var status = xhr ? xhr.status : 0;
 
-        if (token) {
-            Lampa.Storage.set('showy_token', token);
+        if (status === 503) {
+          isCodeObtained = true;
+          if (SHOWY_TOKEN_POOL.length > 1) {
+            showyRotateToken(token);
+            if (onValid) onValid(xhr);
+            return;
+          }
+          if (onReserve) onReserve(xhr);
+          return;
         }
 
-        showyVerifyProAuthWithRetry(function() {
-            showyOpenAfterAuth(callback);
-        }, function() {
-            showyAfterAuth = callback;
-            isCodeObtained = false;
-            showModal(callback);
-        }, function() {
-            showyAfterAuth = callback;
-            showyAfterPaymentSuccess = callback;
-            isCodeObtained = false;
-            showSubscribePROModal();
-        }, function() {
-		            showyAfterAuth = callback;
-		            showyAfterPaymentSuccess = callback;
-		            isCodeObtained = false;
-		            showReserveOrSubscriptionModal();
-		        }, function() {
-		            showyShowAuthInactiveModal(callback);
-		        }, function() {
-            if (Lampa.Noty) {
-                Lampa.Noty.show('Сервер авторизации временно недоступен');
-            }
-            showyOpenAfterAuth(callback);
-		        });
-		    }
+        if (status === 409) {
+          isCodeObtained = true;
+          showyRotateToken(token);
+          if (onValid) onValid(xhr);
+          return;
+        }
 
-		  function showyVerifyProAuth(onValid, onInvalid, onExpired, onReserve, onInactive, onTemporary) {
-		  var token = showyCurrentToken();
+        if (status === 403) {
+          isCodeObtained = true;
+          showyRotateToken(token);
+          if (onValid) onValid(xhr);
+          return;
+        }
 
-		  if (!token) {
-		  isCodeObtained = false;
-		  if (onInvalid) onInvalid();
-		  return null;
-		  }
+        if (status === 400 || status === 401 || status === 404 || status === 422) {
+          isCodeObtained = true;
+          showyRotateToken(token);
+          if (SHOWY_TOKEN_POOL.length > 1) {
+            if (onValid) onValid(xhr);
+            return;
+          }
+          Lampa.Storage.set('showy_token', '');
+          isCodeObtained = false;
+          if (onInvalid) onInvalid(xhr);
+          return;
+        }
 
-        return $.ajax({
-            url: 'http://87.120.126.125/check_pro_auth/?_=' + new Date().getTime(),
-            method: 'POST',
-            cache: false,
-            contentType: 'application/json',
-            timeout: 10000,
-            data: JSON.stringify({ token: token }),
-            success: function(resp) {
-                isCodeObtained = true;
-                if (onValid) onValid(resp);
-            },
-		            error: function(xhr, textStatus) {
-                var status = xhr ? xhr.status : 0;
-
-                if (status === 503) {
-                    isCodeObtained = true;
-                    if (SHOWY_TOKEN_POOL.length > 1) {
-                        showyRotateToken(token);
-                        if (onValid) onValid(xhr);
-                        return;
-                    }
-                    if (onReserve) onReserve(xhr);
-                    return;
-                }
-
-                if (status === 409) {
-                    isCodeObtained = true;
-                    showyRotateToken(token);
-                    if (onValid) onValid(xhr);
-                    return;
-                }
-
-                if (status === 403) {
-                    isCodeObtained = true;
-                    showyRotateToken(token);
-                    if (onValid) onValid(xhr);
-                    return;
-                }
-
-                if (status === 400 || status === 401 || status === 404 || status === 422) {
-                    isCodeObtained = true;
-                    showyRotateToken(token);
-                    if (SHOWY_TOKEN_POOL.length > 1) {
-                        if (onValid) onValid(xhr);
-                        return;
-                    }
-                    Lampa.Storage.set('showy_token', '');
-                    isCodeObtained = false;
-                    if (onInvalid) onInvalid(xhr);
-                    return;
-                }
-
-                isCodeObtained = true;
-                if (window.console && console.warn) {
-                    console.warn('Showy temporary auth error:', status || textStatus || 'network');
-                }
-                if (onTemporary) onTemporary(xhr);
-            }
-        });
-    }
+        isCodeObtained = true;
+        if (window.console && console.warn) {
+          console.warn('Showy temporary auth error:', status || textStatus || 'network');
+        }
+        if (onTemporary) onTemporary(xhr);
+      }
+    });
+  }
 
   function showyCancelAuthRetry() {
-        showyAuthRetryGeneration++;
-        showyAuthRetryBusy = false;
+    showyAuthRetryGeneration++;
+    showyAuthRetryBusy = false;
 
-        if (showyAuthRetryTimer) {
-            clearTimeout(showyAuthRetryTimer);
-            showyAuthRetryTimer = 0;
-        }
-
-        if (showyAuthRetryRequest && typeof showyAuthRetryRequest.abort === 'function') {
-            try {
-                showyAuthRetryRequest.abort();
-            } catch (e) {}
-        }
-
-        showyAuthRetryRequest = null;
+    if (showyAuthRetryTimer) {
+      clearTimeout(showyAuthRetryTimer);
+      showyAuthRetryTimer = 0;
     }
+
+    if (showyAuthRetryRequest && typeof showyAuthRetryRequest.abort === 'function') {
+      try {
+        showyAuthRetryRequest.abort();
+      } catch (e) {}
+    }
+
+    showyAuthRetryRequest = null;
+  }
 
   function showyVerifyProAuthWithRetry(onValid, onInvalid, onExpired, onReserve, onInactive, onTemporaryFinal) {
-        var retryDelays = [1500, 3000, 6000];
+    var retryDelays = [1500, 3000, 6000];
 
-        showyCancelAuthRetry();
+    showyCancelAuthRetry();
 
-        var generation = showyAuthRetryGeneration;
-        showyAuthRetryBusy = true;
+    var generation = showyAuthRetryGeneration;
+    showyAuthRetryBusy = true;
 
-        function isCurrent() {
-            return generation === showyAuthRetryGeneration;
-        }
-
-        function complete(callback, value) {
-            if (!isCurrent()) return;
-            showyCancelAuthRetry();
-            if (callback) callback(value);
-        }
-
-        function run(attempt) {
-            if (!isCurrent()) return;
-
-            showyAuthRetryRequest = showyVerifyProAuth(function(resp) {
-                complete(onValid, resp);
-            }, function(xhr) {
-                complete(onInvalid, xhr);
-            }, function(xhr) {
-                complete(onExpired, xhr);
-            }, function(xhr) {
-                complete(onReserve, xhr);
-            }, function(xhr) {
-                complete(onInactive, xhr);
-            }, function(xhr) {
-                if (!isCurrent()) return;
-
-                showyAuthRetryRequest = null;
-                if (attempt < retryDelays.length) {
-                    var delay = retryDelays[attempt];
-                    showyAuthRetryTimer = setTimeout(function() {
-                        showyAuthRetryTimer = 0;
-                        run(attempt + 1);
-                    }, delay);
-                    return;
-                }
-
-                complete(onTemporaryFinal, xhr);
-            });
-        }
-
-        run(0);
+    function isCurrent() {
+      return generation === showyAuthRetryGeneration;
     }
+
+    function complete(callback, value) {
+      if (!isCurrent()) return;
+      showyCancelAuthRetry();
+      if (callback) callback(value);
+    }
+
+    function run(attempt) {
+      if (!isCurrent()) return;
+
+      showyAuthRetryRequest = showyVerifyProAuth(function(resp) {
+        complete(onValid, resp);
+      }, function(xhr) {
+        complete(onInvalid, xhr);
+      }, function(xhr) {
+        complete(onExpired, xhr);
+      }, function(xhr) {
+        complete(onReserve, xhr);
+      }, function(xhr) {
+        complete(onInactive, xhr);
+      }, function(xhr) {
+        if (!isCurrent()) return;
+
+        showyAuthRetryRequest = null;
+        if (attempt < retryDelays.length) {
+          var delay = retryDelays[attempt];
+          showyAuthRetryTimer = setTimeout(function() {
+            showyAuthRetryTimer = 0;
+            run(attempt + 1);
+          }, delay);
+          return;
+        }
+
+        complete(onTemporaryFinal, xhr);
+      });
+    }
+
+    run(0);
+  }
 
   function showyEnsureProAuth(onValid) {
-        showyVerifyProAuthWithRetry(function(resp) {
-            if (onValid) onValid(resp);
-        }, function() {
-            isCodeObtained = false;
-            showModal(onValid);
-        }, function() {
-            showyAfterAuth = onValid || null;
-            showyAfterPaymentSuccess = onValid || null;
-            isCodeObtained = false;
-            showSubscribePROModal();
-        }, function() {
-		            showyAfterAuth = onValid || null;
-		            showyAfterPaymentSuccess = onValid || null;
-		            isCodeObtained = false;
-		            showReserveOrSubscriptionModal();
-		        }, function() {
-		            showyShowAuthInactiveModal(onValid);
-		        }, function() {
-            if (Lampa.Noty) {
-                Lampa.Noty.show('Не удалось проверить токен, пробуем источник');
-            }
-            if (onValid) onValid();
-		        });
-		    }
+    showyVerifyProAuthWithRetry(function(resp) {
+      if (onValid) onValid(resp);
+    }, function() {
+      isCodeObtained = false;
+      showModal(onValid);
+    }, function() {
+      showyAfterAuth = onValid || null;
+      showyAfterPaymentSuccess = onValid || null;
+      isCodeObtained = false;
+      showSubscribePROModal();
+    }, function() {
+      showyAfterAuth = onValid || null;
+      showyAfterPaymentSuccess = onValid || null;
+      isCodeObtained = false;
+      showReserveOrSubscriptionModal();
+    }, function() {
+      showyShowAuthInactiveModal(onValid);
+    }, function() {
+      if (Lampa.Noty) {
+        Lampa.Noty.show('Не удалось проверить токен, пробуем источник');
+      }
+      if (onValid) onValid();
+    });
+  }
 
   function showyReplaceCurrentActivity() {
-        try {
-            if (Lampa.Activity && Lampa.Activity.replace) Lampa.Activity.replace();
-        } catch (e) {}
-    }
+    try {
+      if (Lampa.Activity && Lampa.Activity.replace) Lampa.Activity.replace();
+    } catch (e) {}
+  }
 
   function showyHandleContentAuthError(component, autoSwitch) {
-        var fallbackStarted = false;
+    var fallbackStarted = false;
 
-        function treatAsBalanserFailure() {
-            if (fallbackStarted) return;
-            fallbackStarted = true;
+    function treatAsBalanserFailure() {
+      if (fallbackStarted) return;
+      fallbackStarted = true;
 
-            var ordinaryError = {
-                accsdb: false,
-                msg: 'Временная ошибка источника'
-            };
+      var ordinaryError = {
+        accsdb: false,
+        msg: 'Временная ошибка источника'
+      };
 
-            if (autoSwitch) component.doesNotAnswer(ordinaryError);
-            else component.noConnectToServer(ordinaryError);
-        }
-
-        function showRealAuthModal() {
-            showyShowAuthInactiveModal(function() {
-                showyReplaceCurrentActivity();
-            });
-        }
-
-        showyVerifyProAuthWithRetry(function() {
-            treatAsBalanserFailure();
-        }, function() {
-            showRealAuthModal();
-        }, function() {
-            isCodeObtained = false;
-            showSubscribePROModal();
-        }, function() {
-            isCodeObtained = false;
-            showReserveOrSubscriptionModal();
-        }, function() {
-            showRealAuthModal();
-        }, function() {
-            if (Lampa.Noty) {
-                Lampa.Noty.show('Сервер авторизации временно недоступен');
-            }
-            treatAsBalanserFailure();
-        });
+      if (autoSwitch) component.doesNotAnswer(ordinaryError);
+      else component.noConnectToServer(ordinaryError);
     }
 
-function showyReturnBack() {
-        if (showyAutoRefreshInterval) {
-            clearInterval(showyAutoRefreshInterval);
-            showyAutoRefreshInterval = null;
-        }
-        showyCloseModalOnly(false);
-        try {
-            if (Lampa.Activity && Lampa.Activity.backward) {
-                Lampa.Activity.backward();
-                return;
-            }
-        } catch (e) {}
-        try {
-            if (Lampa.Activity && Lampa.Activity.replace) {
-                Lampa.Activity.replace();
-            }
-        } catch (e2) {}
-        showyRestoreController();
+    function showRealAuthModal() {
+      showyShowAuthInactiveModal(function() {
+        showyReplaceCurrentActivity();
+      });
     }
-function showSubscribeReserveModal() {
-        if (isCodeObtained) return;
-        showyCurrentModal = 'reserve';
 
-        var modalHtml = '<div>' +
-                        '<img id="qrCodeImage" src="http://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/Shores1bot"/>' +
-                        '<p>Вы не подписаны на резервного бота. Отсканируйте код и запустите телеграм-бота @Shores1bot или по ссылке t.me/Shores1bot, это нужно в случае бана основного бота. После запуска резервного бота экран обновится автоматически</p>' +
-                        '</div>';
+    showyVerifyProAuthWithRetry(function() {
+      treatAsBalanserFailure();
+    }, function() {
+      showRealAuthModal();
+    }, function() {
+      isCodeObtained = false;
+      showSubscribePROModal();
+    }, function() {
+      isCodeObtained = false;
+      showReserveOrSubscriptionModal();
+    }, function() {
+      showRealAuthModal();
+    }, function() {
+      if (Lampa.Noty) {
+        Lampa.Noty.show('Сервер авторизации временно недоступен');
+      }
+      treatAsBalanserFailure();
+    });
+  }
 
-        showyPrepareModal();
-
-        Lampa.Modal.open({
-            title: '',
-            align: 'center',
-            zIndex: 300,
-            html: $(modalHtml),
-            buttons: [],
-            onBack: function() {
-                showyModalBack();
-            }
-        });
-        startShowyAutoRefresh();
+  function showyReturnBack() {
+    if (showyAutoRefreshInterval) {
+      clearInterval(showyAutoRefreshInterval);
+      showyAutoRefreshInterval = null;
     }
+    showyCloseModalOnly(false);
+    try {
+      if (Lampa.Activity && Lampa.Activity.backward) {
+        Lampa.Activity.backward();
+        return;
+      }
+    } catch (e) {}
+    try {
+      if (Lampa.Activity && Lampa.Activity.replace) {
+        Lampa.Activity.replace();
+      }
+    } catch (e2) {}
+    showyRestoreController();
+  }
+
+  function showSubscribeReserveModal() {
+    if (isCodeObtained) return;
+    showyCurrentModal = 'reserve';
+
+    var modalHtml = '<div>' +
+      '<img id="qrCodeImage" src="http://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/Shores1bot"/>' +
+      '<p>Вы не подписаны на резервного бота. Отсканируйте код и запустите телеграм-бота @Shores1bot или по ссылке t.me/Shores1bot, это нужно в случае бана основного бота. После запуска резервного бота экран обновится автоматически</p>' +
+      '</div>';
+
+    showyPrepareModal();
+
+    Lampa.Modal.open({
+      title: '',
+      align: 'center',
+      zIndex: 300,
+      html: $(modalHtml),
+      buttons: [],
+      onBack: function() {
+        showyModalBack();
+      }
+    });
+    startShowyAutoRefresh();
+  }
+
   var showyDomAuthRetryAfter = 0;
 
   function showyOwnActivityIsActive() {
@@ -951,302 +960,308 @@ function showSubscribeReserveModal() {
     var message = element.innerText || '';
 
     if (
-        message === 'Не авторизован' ||
-        message === 'Авторизация неактивна' ||
-        message === 'Продлите PRO-подписку' ||
-        message === 'Резервный бот не активен'
+      message === 'Не авторизован' ||
+      message === 'Авторизация неактивна' ||
+      message === 'Продлите PRO-подписку' ||
+      message === 'Резервный бот не активен'
     ) {
-        if (showyAuthRetryBusy) return;
-        if (showyDomAuthRetryAfter && Date.now() < showyDomAuthRetryAfter) return;
+      if (showyAuthRetryBusy) return;
+      if (showyDomAuthRetryAfter && Date.now() < showyDomAuthRetryAfter) return;
 
-        showyDomAuthRetryAfter = Date.now() + 30000;
-        showyVerifyProAuthWithRetry(function() {
-            showyDomAuthRetryAfter = 0;
-            showyReplaceCurrentActivity();
-        }, function() {
-            showyShowAuthInactiveModal();
-        }, function() {
-            isCodeObtained = false;
-            showSubscribePROModal();
-        }, function() {
-            isCodeObtained = false;
-            showReserveOrSubscriptionModal();
-        }, function() {
-            showyShowAuthInactiveModal();
-        }, function() {
-            if (Lampa.Noty) {
-                Lampa.Noty.show('Сервер авторизации временно недоступен');
-            }
-        });
-        return;
+      showyDomAuthRetryAfter = Date.now() + 30000;
+      showyVerifyProAuthWithRetry(function() {
+        showyDomAuthRetryAfter = 0;
+        showyReplaceCurrentActivity();
+      }, function() {
+        showyShowAuthInactiveModal();
+      }, function() {
+        isCodeObtained = false;
+        showSubscribePROModal();
+      }, function() {
+        isCodeObtained = false;
+        showReserveOrSubscriptionModal();
+      }, function() {
+        showyShowAuthInactiveModal();
+      }, function() {
+        if (Lampa.Noty) {
+          Lampa.Noty.show('Сервер авторизации временно недоступен');
+        }
+      });
+      return;
     }
 
   }, checkInterval);
 
-      function checkCode() {
-          if (isCodeObtained) return;
+  function checkCode() {
+    if (isCodeObtained) return;
 
-          if (!document.querySelector('.modal')){
-              return;
-          }
-          var codeEl = document.getElementById('randomCodeDisplay');
-          if (!codeEl) return;
-          var randomCode = codeEl.innerText;
-          if (!randomCode || !trimCompat(randomCode) || isNaN(parseInt(randomCode))) return;
-          var codeData = JSON.stringify({ code: parseInt(randomCode) });
+    if (!document.querySelector('.modal')) {
+      return;
+    }
+    var codeEl = document.getElementById('randomCodeDisplay');
+    if (!codeEl) return;
+    var randomCode = codeEl.innerText;
+    if (!randomCode || !trimCompat(randomCode) || isNaN(parseInt(randomCode))) return;
+    var codeData = JSON.stringify({ code: parseInt(randomCode) });
 
-          $.ajax({
-              url: 'http://87.120.126.125/check_pro_code/',
-              method: 'POST',
-              contentType: 'application/json',
-              data: codeData,
-              success: function(response) {
-                if (response.status === 'success') {
-                  showyFinishAuth(response.token);
-                } else if (response.status === 'expired') {
-                  Lampa.Storage.set('showy_token', response.token);
-                  showyAfterPaymentSuccess = showyAfterAuth;
-                  isCodeObtained = false;
-                  showSubscribePROModal();
-                }
-              },
-              error: function() {}
-          });
-      }
-
-
-      function deleteDeviceToken() {
-          $.ajax({
-              url: 'http://87.120.126.125/delete_token/',
-              method: 'POST',
-              contentType: 'application/json',
-              data: JSON.stringify({
-                  token: Lampa.Storage.get('showy_token')
-              }),
-              success: function(response) {
-                  console.log('Token deleted successfully');
-              },
-              error: function(xhr) {
-                  console.error('Error deleting token:', xhr);
-              }
-          });
-          var callback = showyAfterAuth || showyAfterPaymentSuccess;
-          Lampa.Storage.set('showy_token', '');
-          showyAfterAuth = callback || null;
-          showyAfterPaymentSuccess = callback || null;
+    $.ajax({
+      url: 'http://87.120.126.125:8001/check_pro_code/',
+      method: 'POST',
+      contentType: 'application/json',
+      timeout: 15000,
+      data: codeData,
+      success: function(response) {
+        if (response.status === 'success') {
+          showyFinishAuth(response.token);
+        } else if (response.status === 'expired') {
+          Lampa.Storage.set('showy_token', response.token);
+          showyAfterPaymentSuccess = showyAfterAuth;
           isCodeObtained = false;
-          showModal(callback);
+          showSubscribePROModal();
+        }
+      },
+      error: function() {}
+    });
   }
 
-		    function verifyToken(onInvalid) {
-		        showyVerifyProAuthWithRetry(function() {}, function(xhr) {
-            if (onInvalid) onInvalid(xhr);
-		        }, function() {
-		            isCodeObtained = false;
-		            showSubscribePROModal();
-		        }, function() {
-		            isCodeObtained = false;
-		            showReserveOrSubscriptionModal();
-		        }, function() {
-		            showyShowAuthInactiveModal(showyAfterAuth || showyAfterPaymentSuccess || null);
-		        }, function() {
-            if (Lampa.Noty) {
-                Lampa.Noty.show('Временная ошибка проверки авторизации');
-            }
-		        });
-		    }
+  function deleteDeviceToken() {
+    $.ajax({
+      url: 'http://87.120.126.125:8001/delete_token/',
+      method: 'POST',
+      contentType: 'application/json',
+      timeout: 15000,
+      data: JSON.stringify({
+        token: Lampa.Storage.get('showy_token')
+      }),
+      success: function(response) {
+        console.log('Token deleted successfully');
+      },
+      error: function(xhr) {
+        console.error('Error deleting token:', xhr);
+      }
+    });
+    var callback = showyAfterAuth || showyAfterPaymentSuccess;
+    Lampa.Storage.set('showy_token', '');
+    showyAfterAuth = callback || null;
+    showyAfterPaymentSuccess = callback || null;
+    isCodeObtained = false;
+    showModal(callback);
+  }
 
-	    function showReserveOrSubscriptionModal() {
-	        var token = Lampa.Storage.get('showy_token');
-	        if (!token) {
-	            showModal(showyAfterAuth || showyAfterPaymentSuccess || null);
-	            return;
-	        }
-        $.ajax({
-            url: 'http://87.120.126.125/check_subscription/',
-            method: 'POST',
-            contentType: 'application/json',
-            data: JSON.stringify({ token: token }),
-            success: function(resp) {
-                isCodeObtained = false;
-                if (resp && resp.status === 'success') {
-                    showSubscribeReserveModal();
-	                } else if (resp && (resp.status === 'not_found' || resp.status === 'auth_inactive')) {
-	                    Lampa.Storage.set('showy_token', '');
-	                    showyShowAuthInactiveModal();
-	                } else {
-	                    showSubscribePROModal();
-                }
-            },
-            error: function() {
-                isCodeObtained = false;
-                showSubscribePROModal();
-            }
-        });
+  function verifyToken(onInvalid) {
+    showyVerifyProAuthWithRetry(function() {}, function(xhr) {
+      if (onInvalid) onInvalid(xhr);
+    }, function() {
+      isCodeObtained = false;
+      showSubscribePROModal();
+    }, function() {
+      isCodeObtained = false;
+      showReserveOrSubscriptionModal();
+    }, function() {
+      showyShowAuthInactiveModal(showyAfterAuth || showyAfterPaymentSuccess || null);
+    }, function() {
+      if (Lampa.Noty) {
+        Lampa.Noty.show('Временная ошибка проверки авторизации');
+      }
+    });
+  }
+
+  function showReserveOrSubscriptionModal() {
+    var token = Lampa.Storage.get('showy_token');
+    if (!token) {
+      showModal(showyAfterAuth || showyAfterPaymentSuccess || null);
+      return;
     }
-
-    function showModal(afterAuth, authInactive) {
-        showyAfterAuth = afterAuth || showyAfterAuth || null;
-        showyAfterPaymentSuccess = showyAfterAuth || showyAfterPaymentSuccess || null;
+    $.ajax({
+      url: 'http://87.120.126.125:8001/check_subscription/',
+      method: 'POST',
+      contentType: 'application/json',
+      timeout: 15000,
+      data: JSON.stringify({ token: token }),
+      success: function(resp) {
         isCodeObtained = false;
-        showyAuthInactivePrompt = !!authInactive;
-        codeAttempts = 0;
-        showyStopAuthTimer();
-
-        function getRandomCode() {
-            if (codeAttempts >= maxCodeAttempts) {
-                showyCancelModal();
-                if (Lampa.Noty) Lampa.Noty.show('Время ожидания авторизации истекло');
-                return;
-            }
-
-            codeAttempts++;
-
-            return $.ajax({
-                url: 'http://87.120.126.125/get_code/',
-                method: 'POST',
-                dataType: 'json',
-	                success: function(data) {
-	                    var randomCode = data.code;
-	                    var authText = showyAuthInactivePrompt
-	                        ? 'Авторизация неактивна. Переавторизуйте устройство: отсканируйте QR-код или введите код в Telegram-боте @showybot. Если PRO оплачен, подписка сохранится.'
-	                        : 'Для просмотра через онлайн плагин Showy требуется авторизация, пожалуйста отсканируйте QR или введите код в телеграм-боте @showybot или по ссылке t.me/showybot';
-	                    Lampa.Storage.set('random_code', randomCode);
-
-	                    var modalHtml = '<div>' +
-	                        '<img id="qrCodeImage" src="http://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/showybot?start=' + randomCode + '"/>' +
-	                        '<p>' + authText + '</p>' +
-	                        '<p><strong id="randomCodeDisplay">' + randomCode + '</strong></p>' +
-	                        '<p id="notification" style="display: none; background-color: #4caf50; color: white; padding: 10px; border-radius: 5px; margin-top: 10px;"></p>' +
-	                    '</div>';
-
-                    showyPrepareModal();
-
-                    Lampa.Modal.open({
-                        title: '',
-                        align: 'center',
-                        zIndex: 300,
-                        html: $(modalHtml),
-                        onBack: function() {
-                            showyCancelModal();
-                        }
-                    });
-
-                    checkCodeInterval();
-                },
-                error: function(jqXHR) {
-                    setTimeout(getRandomCode, 1000);
-                }
-            });
+        if (resp && resp.status === 'success') {
+          showSubscribeReserveModal();
+        } else if (resp && (resp.status === 'not_found' || resp.status === 'auth_inactive')) {
+          Lampa.Storage.set('showy_token', '');
+          showyShowAuthInactiveModal();
+        } else {
+          showSubscribePROModal();
         }
+      },
+      error: function() {
+        isCodeObtained = false;
+        showSubscribePROModal();
+      }
+    });
+  }
 
-        getRandomCode();
-    }
+  function showModal(afterAuth, authInactive) {
+    showyAfterAuth = afterAuth || showyAfterAuth || null;
+    showyAfterPaymentSuccess = showyAfterAuth || showyAfterPaymentSuccess || null;
+    isCodeObtained = false;
+    showyAuthInactivePrompt = !!authInactive;
+    codeAttempts = 0;
+    showyStopAuthTimer();
 
-    function checkCodeInterval() {
-        if (codeAttempts >= maxCodeAttempts) {
-            showyCancelModal();
-            if (Lampa.Noty) Lampa.Noty.show('Время ожидания авторизации истекло');
+    function getRandomCode() {
+      if (codeAttempts >= maxCodeAttempts) {
+        showyCancelModal();
+        if (Lampa.Noty) Lampa.Noty.show('Время ожидания авторизации истекло');
+        return;
+      }
+
+      codeAttempts++;
+
+      return $.ajax({
+        url: 'http://87.120.126.125:8001/get_code/',
+        method: 'POST',
+        dataType: 'json',
+        timeout: 15000,
+        success: function(data) {
+          var randomCode = data.code;
+          var authText = showyAuthInactivePrompt
+            ? 'Авторизация неактивна. Переавторизуйте устройство: отсканируйте QR-код или введите код в Telegram-боте @showybot. Если PRO оплачен, подписка сохранится.'
+            : 'Для просмотра через онлайн плагин Showy требуется авторизация, пожалуйста отсканируйте QR или введите код в телеграм-боте @showybot или по ссылке t.me/showybot';
+          Lampa.Storage.set('random_code', randomCode);
+
+          var modalHtml = '<div>' +
+            '<img id="qrCodeImage" src="http://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/showybot?start=' + randomCode + '"/>' +
+            '<p>' + authText + '</p>' +
+            '<p><strong id="randomCodeDisplay">' + randomCode + '</strong></p>' +
+            '<p id="notification" style="display: none; background-color: #4caf50; color: white; padding: 10px; border-radius: 5px; margin-top: 10px;"></p>' +
+            '</div>';
+
+          showyPrepareModal();
+
+          Lampa.Modal.open({
+            title: '',
+            align: 'center',
+            zIndex: 300,
+            html: $(modalHtml),
+            onBack: function() {
+              showyCancelModal();
+            }
+          });
+
+          checkCodeInterval();
+        },
+        error: function(jqXHR) {
+          if (jqXHR && jqXHR.status === 0) {
+            if (Lampa.Noty) Lampa.Noty.show('Сервер авторизации недоступен');
             return;
+          }
+          setTimeout(getRandomCode, 1500);
         }
-
-        checkCode();
-
-        codeAttempts++;
-
-        showyAuthTimer = setTimeout(function() {
-            showyAuthTimer = 0;
-            if (!isCodeObtained) {
-                checkCodeInterval();
-            }
-        }, 3000); // Проверка каждые 3 секунды
+      });
     }
 
-    function centerShowyModalButtons() {
-        setTimeout(function() {
-            $('.modal').find('.modal__buttons .selector, .modal__buttons > *, .modal__button, .modal__footer .selector, .modal__footer > *').css({
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                textAlign: 'center',
-                lineHeight: '1.2',
-                fontSize: '0.82em',
-                padding: '0.45em 0.8em',
-                minHeight: '2.6em',
-                height: 'auto',
-                whiteSpace: 'normal'
-            });
-        }, 0);
+    getRandomCode();
+  }
+
+  function checkCodeInterval() {
+    if (codeAttempts >= maxCodeAttempts) {
+      showyCancelModal();
+      if (Lampa.Noty) Lampa.Noty.show('Время ожидания авторизации истекло');
+      return;
     }
 
-    var showyAutoRefreshInterval = null;
-    var showyAfterPaymentSuccess = null;
-    var showyCurrentModal = '';
+    checkCode();
 
-    function handleShowyPaymentSuccess(resp) {
-        var callback = showyAfterPaymentSuccess;
+    codeAttempts++;
+
+    showyAuthTimer = setTimeout(function() {
+      showyAuthTimer = 0;
+      if (!isCodeObtained) {
+        checkCodeInterval();
+      }
+    }, 3000);
+  }
+
+  function centerShowyModalButtons() {
+    setTimeout(function() {
+      $('.modal').find('.modal__buttons .selector, .modal__buttons > *, .modal__button, .modal__footer .selector, .modal__footer > *').css({
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        textAlign: 'center',
+        lineHeight: '1.2',
+        fontSize: '0.82em',
+        padding: '0.45em 0.8em',
+        minHeight: '2.6em',
+        height: 'auto',
+        whiteSpace: 'normal'
+      });
+    }, 0);
+  }
+
+  var showyAutoRefreshInterval = null;
+  var showyAfterPaymentSuccess = null;
+  var showyCurrentModal = '';
+
+  function handleShowyPaymentSuccess(resp) {
+    var callback = showyAfterPaymentSuccess;
+    clearInterval(showyAutoRefreshInterval);
+    showyAutoRefreshInterval = null;
+    isCodeObtained = true;
+    showyAfterAuth = null;
+    showyAfterPaymentSuccess = null;
+    showyCloseModalOnly(callback ? false : true);
+    if (callback) {
+      callback();
+    } else {
+      Lampa.Activity.replace();
+    }
+  }
+
+  function startShowyAutoRefresh() {
+    if (showyAutoRefreshInterval) return;
+    var attempts = 0;
+    showyAutoRefreshInterval = setInterval(function() {
+      attempts++;
+      var token = Lampa.Storage.get('showy_token');
+      if (attempts > 120) {
         clearInterval(showyAutoRefreshInterval);
         showyAutoRefreshInterval = null;
-        isCodeObtained = true;
-        showyAfterAuth = null;
-        showyAfterPaymentSuccess = null;
-        showyCloseModalOnly(callback ? false : true);
-        if (callback) {
-            callback();
-        } else {
-            Lampa.Activity.replace();
+        showyModalBack();
+        return;
+      }
+      if (!token || !document.querySelector('.modal')) {
+        clearInterval(showyAutoRefreshInterval);
+        showyAutoRefreshInterval = null;
+        return;
+      }
+      $.ajax({
+        url: 'http://87.120.126.125:8001/check_pro_auth/',
+        method: 'POST',
+        contentType: 'application/json',
+        timeout: 15000,
+        data: JSON.stringify({ token: token }),
+        success: function(resp) {
+          handleShowyPaymentSuccess(resp);
+        },
+        error: function(xhr) {
+          if (showyIsAuthInactive(xhr)) {
+            Lampa.Storage.set('showy_token', '');
+            isCodeObtained = false;
+            showyShowAuthInactiveModal(showyAfterPaymentSuccess || showyAfterAuth || null);
+          } else if (showyIsAuthInvalid(xhr)) {
+            Lampa.Storage.set('showy_token', '');
+            isCodeObtained = false;
+            showModal(showyAfterPaymentSuccess || showyAfterAuth || null);
+          } else if (xhr && xhr.status === 503 && showyCurrentModal !== 'reserve') {
+            isCodeObtained = false;
+            showReserveOrSubscriptionModal();
+          } else if (xhr && xhr.status === 403 && showyCurrentModal === 'reserve') {
+            isCodeObtained = false;
+            showSubscribePROModal();
+          }
         }
-    }
+      });
+    }, 5000);
+  }
 
-    function startShowyAutoRefresh() {
-        if (showyAutoRefreshInterval) return;
-        var attempts = 0;
-        showyAutoRefreshInterval = setInterval(function() {
-            attempts++;
-            var token = Lampa.Storage.get('showy_token');
-            if (attempts > 120) {
-                clearInterval(showyAutoRefreshInterval);
-                showyAutoRefreshInterval = null;
-                showyModalBack();
-                return;
-            }
-            if (!token || !document.querySelector('.modal')) {
-                clearInterval(showyAutoRefreshInterval);
-                showyAutoRefreshInterval = null;
-                return;
-            }
-            $.ajax({
-                url: 'http://87.120.126.125/check_pro_auth/',
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({ token: token }),
-                success: function(resp) {
-                    handleShowyPaymentSuccess(resp);
-                },
-	                error: function(xhr) {
-		                    if (showyIsAuthInactive(xhr)) {
-		                        Lampa.Storage.set('showy_token', '');
-		                        isCodeObtained = false;
-		                        showyShowAuthInactiveModal(showyAfterPaymentSuccess || showyAfterAuth || null);
-		                    } else if (showyIsAuthInvalid(xhr)) {
-		                        Lampa.Storage.set('showy_token', '');
-		                        isCodeObtained = false;
-                        showModal(showyAfterPaymentSuccess || showyAfterAuth || null);
-		                    } else if (xhr && xhr.status === 503 && showyCurrentModal !== 'reserve') {
-	                        isCodeObtained = false;
-	                        showReserveOrSubscriptionModal();
-                    } else if (xhr && xhr.status === 403 && showyCurrentModal === 'reserve') {
-                        isCodeObtained = false;
-                        showSubscribePROModal();
-                    }
-                }
-            });
-        }, 5000);
-    }
-
-    /* Embedded privately in each paid plugin, never patches ajax or another plugin. */
-/* Embedded privately in each paid plugin, never patches ajax or another plugin. */
-function createShowySbpPayment(options) {
+  function createShowySbpPayment(options) {
     var generation = 0;
     var timer = 0;
     var xhr = null;
@@ -1263,643 +1278,635 @@ function createShowySbpPayment(options) {
     var storageKey = options.storageKey || 'showy_parity_order';
 
     function token() {
-        return options.token ? options.token() : Lampa.Storage.get('showy_token');
+      return options.token ? options.token() : Lampa.Storage.get('showy_token');
     }
 
     function forget(clearSelection) {
-        var saved = Lampa.Storage.get(storageKey, null);
-        if (saved && saved.requestId === requestId) Lampa.Storage.set(storageKey, null);
-        requestId = '';
-        current = null;
-        if (clearSelection) { contextSelection = null; selectedProvider = null; }
+      var saved = Lampa.Storage.get(storageKey, null);
+      if (saved && saved.requestId === requestId) Lampa.Storage.set(storageKey, null);
+      requestId = '';
+      current = null;
+      if (clearSelection) { contextSelection = null; selectedProvider = null; }
     }
 
     function escape(value) {
-        return String(value == null ? '' : value).replace(/[&<>"']/g, function(char) {
-            return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char];
-        });
+      return String(value == null ? '' : value).replace(/[&<>"']/g, function(char) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char];
+      });
     }
 
     function uuid() {
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(char) {
-            var n = Math.floor(Math.random() * 16);
-            return (char === 'x' ? n : (n & 3 | 8)).toString(16);
-        });
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(char) {
+        var n = Math.floor(Math.random() * 16);
+        return (char === 'x' ? n : (n & 3 | 8)).toString(16);
+      });
     }
 
     function mobile() {
-        var ua = navigator.userAgent || '';
-        var platform = Lampa.Platform;
-        if (/Android TV|GoogleTV|SmartTV|SMART-TV|HbbTV|Tizen|Web0S|NetCast|BRAVIA|AFT\w+|TV;| TV /i.test(ua)) return false;
-        if (platform && typeof platform.is === 'function' &&
-            (platform.is('tizen') || platform.is('webos') || platform.is('netcast'))) return false;
-        var width = window.innerWidth || (window.screen ? window.screen.width : 0);
-        var height = window.innerHeight || (window.screen ? window.screen.height : 0);
-        var ratio = height ? width / height : 1;
-        var hasTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0 || navigator.msMaxTouchPoints > 0;
-        // Same touch/aspect check as the subscription modal, with TV taking priority.
-        return hasTouch && (ratio < 1.6 || ratio > 2 || Math.min(width, height) <= 500);
+      var ua = navigator.userAgent || '';
+      var platform = Lampa.Platform;
+      if (/Android TV|GoogleTV|SmartTV|SMART-TV|HbbTV|Tizen|Web0S|NetCast|BRAVIA|AFT\w+|TV;| TV /i.test(ua)) return false;
+      if (platform && typeof platform.is === 'function' &&
+        (platform.is('tizen') || platform.is('webos') || platform.is('netcast'))) return false;
+      var width = window.innerWidth || (window.screen ? window.screen.width : 0);
+      var height = window.innerHeight || (window.screen ? window.screen.height : 0);
+      var ratio = height ? width / height : 1;
+      var hasTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0 || navigator.msMaxTouchPoints > 0;
+      return hasTouch && (ratio < 1.6 || ratio > 2 || Math.min(width, height) <= 500);
     }
 
     function cancel() {
-        generation++;
-        clearTimeout(timer);
-        timer = 0;
-        if (xhr && xhr.abort) xhr.abort();
-        xhr = null;
-        busy = false;
-        pollFailures = 0;
-        modal = null;
+      generation++;
+      clearTimeout(timer);
+      timer = 0;
+      if (xhr && xhr.abort) xhr.abort();
+      xhr = null;
+      busy = false;
+      pollFailures = 0;
+      modal = null;
     }
 
     function visible() {
-        return modal && modal.closest('body').length &&
-            modal.closest('.modal')[0] === $('.modal').last()[0] &&
-            (!options.valid || options.valid()) &&
-            token() === owner;
+      return modal && modal.closest('body').length &&
+        modal.closest('.modal')[0] === $('.modal').last()[0] &&
+        (!options.valid || options.valid()) &&
+        token() === owner;
     }
 
     function call(path, callback, onError) {
-        if (busy) return;
-        busy = true;
-        var version = generation;
-        var data = {showy_token: owner, request_id: requestId};
-        if (path === 'quote') {
-            data.months = selectedMonths;
-            if (useDefaultTerm) data.use_default_term = true;
-            if (contextSelection) data.context_selection = contextSelection;
-            if (selectedProvider) data.sbp_provider = selectedProvider;
+      if (busy) return;
+      busy = true;
+      var version = generation;
+      var data = {showy_token: owner, request_id: requestId};
+      if (path === 'quote') {
+        data.months = selectedMonths;
+        if (useDefaultTerm) data.use_default_term = true;
+        if (contextSelection) data.context_selection = contextSelection;
+        if (selectedProvider) data.sbp_provider = selectedProvider;
+      }
+      if (options.identity) data.credential = options.identity();
+      xhr = $.ajax({
+        url: options.apiBase + (options.apiPath || '/plugin-parity/') + path,
+        method: 'POST', contentType: 'application/json', timeout: 25000,
+        data: JSON.stringify(data),
+        success: function(data) {
+          if (version !== generation || !visible()) return;
+          busy = false;
+          xhr = null;
+          if (!data || typeof data !== 'object' || data.currency !== 'RUB' ||
+            !/^(created|pending|paid|activated|expired|failed|cancelled)$/.test(data.status || '') ||
+            !/^\d+(?:\.\d{1,2})?$/.test(String(data.amount)) || Number(data.amount) <= 0 ||
+            [1,3,6,12,24].indexOf(data.months) < 0 ||
+            (path === 'quote' && contextSelection &&
+              (!data.configuration || data.configuration['has_' + contextSelection.addon] !== true))) {
+            if (onError) { onError(null); return; }
+            modal.find('.parity-message').text('Не удалось проверить параметры оплаты. Повторите попытку позже.');
+            return;
+          }
+          callback(data);
+        },
+        error: function(response) {
+          if (version !== generation || !visible()) return;
+          busy = false;
+          xhr = null;
+          if (response && response.status === 409) {
+            handleFinalStatus({status:'expired'});
+            return;
+          }
+          if (onError) { onError(response); return; }
+          modal.find('.parity-message').text('Не удалось получить оплату. Повторите попытку позже.');
         }
-        if (options.identity) data.credential = options.identity();
-        xhr = $.ajax({
-            url: options.apiBase + (options.apiPath || '/plugin-parity/') + path,
-            method: 'POST', contentType: 'application/json', timeout: 25000,
-            data: JSON.stringify(data),
-            success: function(data) {
-                if (version !== generation || !visible()) return;
-                busy = false;
-                xhr = null;
-                if (!data || typeof data !== 'object' || data.currency !== 'RUB' ||
-                    !/^(created|pending|paid|activated|expired|failed|cancelled)$/.test(data.status || '') ||
-                    !/^\d+(?:\.\d{1,2})?$/.test(String(data.amount)) || Number(data.amount) <= 0 ||
-                    [1,3,6,12,24].indexOf(data.months) < 0 ||
-                    (path === 'quote' && contextSelection &&
-                        (!data.configuration || data.configuration['has_' + contextSelection.addon] !== true))) {
-                    if (onError) { onError(null); return; }
-                    modal.find('.parity-message').text('Не удалось проверить параметры оплаты. Повторите попытку позже.');
-                    return;
-                }
-                callback(data);
-            },
-            error: function(response) {
-                if (version !== generation || !visible()) return;
-                busy = false;
-                xhr = null;
-                if (response && response.status === 409) {
-                    handleFinalStatus({status:'expired'});
-                    return;
-                }
-                if (onError) { onError(response); return; }
-                modal.find('.parity-message').text('Не удалось получить оплату. Повторите попытку позже.');
-                // No automatic new invoice, no provider failover, no token deletion.
-            }
-        });
+      });
     }
 
     function render(body, buttons, title, onClose, focusMonths) {
-        if (modal && !visible()) { cancel(); return; }
-        options.prepare();
-        modal = $('<div class="showy-sbp-payment about">' + body +
-            '<p class="parity-message" style="overflow-wrap:break-word;word-break:break-word"></p></div>');
-        var rows = modal.find('.showy-renewal-term, .showy-renewal-year, .showy-shortening-choice');
-        rows.on('click hover:enter', function(event) {
-            if (Lampa.DeviceInput && !Lampa.DeviceInput.noDubleClick(event)) return;
-            var months = Number($(this).attr('data-months'));
-            if ($(this).hasClass('showy-shortening-choice')) {
-                if (!visible() || !current || busy) return;
-                if (months === current.months) showQuote();
-                else selectPeriod(months);
-            } else changePeriod(months);
-        });
-        var selection = focusMonths ? rows.filter('[data-months="' + focusMonths + '"]')[0] :
-            modal.find('.showy-shortening-summary')[0];
-        var opened = (options.openModal || Lampa.Modal.open).call(Lampa.Modal, {title: title || 'Оплата через СБП', align: 'center', buttons_position: 'outside',
-            scroll_to_center: rows.length > 0 && !modal.find('.showy-shortening-choice').length,
-            scroll: {nopadding: true}, size: mobile() || (innerWidth <= 640 && innerHeight > innerWidth) ? 'small' :
-                rows.length || onClose ? 'medium' : undefined, html: modal,
-            select: selection,
-            buttons: buttons.concat([{name: 'Закрыть', onSelect: onClose || back}]), onBack: onClose || back});
-        if (opened === false) { cancel(); return; }
-        var footer = modal.closest('.modal').find('.modal__footer');
-        if (rows.length && footer.length && Lampa.Controller && Lampa.Controller.enabled &&
-            typeof Navigator !== 'undefined' && Navigator.move) {
-            // One native focus collection for the list and its non-scrolling footer.
-            var controller = Lampa.Controller.enabled().controller;
-            var quoteModal = modal;
-            var nativeUp = controller.up;
-            var nativeDown = controller.down;
-            controller.up = function() {
-                if (modal === quoteModal && visible()) Navigator.move('up');
-                else if (nativeUp) nativeUp();
-            };
-            controller.down = function() {
-                if (modal === quoteModal && visible()) Navigator.move('down');
-                else if (nativeDown) nativeDown();
-            };
-            Lampa.Controller.collectionSet(modal.closest('.modal__content'));
-            Lampa.Controller.collectionFocus(selection || footer.find('.selector').first()[0], modal.closest('.modal__content'));
-        }
-        if (Lampa.Controller && footer.length && !rows.length) {
-            Lampa.Controller.collectionSet(footer);
-            Lampa.Controller.collectionFocus(false, footer);
-        }
-        options.own();
+      if (modal && !visible()) { cancel(); return; }
+      options.prepare();
+      modal = $('<div class="showy-sbp-payment about">' + body +
+        '<p class="parity-message" style="overflow-wrap:break-word;word-break:break-word"></p></div>');
+      var rows = modal.find('.showy-renewal-term, .showy-renewal-year, .showy-shortening-choice');
+      rows.on('click hover:enter', function(event) {
+        if (Lampa.DeviceInput && !Lampa.DeviceInput.noDubleClick(event)) return;
+        var months = Number($(this).attr('data-months'));
+        if ($(this).hasClass('showy-shortening-choice')) {
+          if (!visible() || !current || busy) return;
+          if (months === current.months) showQuote();
+          else selectPeriod(months);
+        } else changePeriod(months);
+      });
+      var selection = focusMonths ? rows.filter('[data-months="' + focusMonths + '"]')[0] :
+        modal.find('.showy-shortening-summary')[0];
+      var opened = (options.openModal || Lampa.Modal.open).call(Lampa.Modal, {title: title || 'Оплата через СБП', align: 'center', buttons_position: 'outside',
+        scroll_to_center: rows.length > 0 && !modal.find('.showy-shortening-choice').length,
+        scroll: {nopadding: true}, size: mobile() || (innerWidth <= 640 && innerHeight > innerWidth) ? 'small' :
+          rows.length || onClose ? 'medium' : undefined, html: modal,
+        select: selection,
+        buttons: buttons.concat([{name: 'Закрыть', onSelect: onClose || back}]), onBack: onClose || back});
+      if (opened === false) { cancel(); return; }
+      var footer = modal.closest('.modal').find('.modal__footer');
+      if (rows.length && footer.length && Lampa.Controller && Lampa.Controller.enabled &&
+        typeof Navigator !== 'undefined' && Navigator.move) {
+        var controller = Lampa.Controller.enabled().controller;
+        var quoteModal = modal;
+        var nativeUp = controller.up;
+        var nativeDown = controller.down;
+        controller.up = function() {
+          if (modal === quoteModal && visible()) Navigator.move('up');
+          else if (nativeUp) nativeUp();
+        };
+        controller.down = function() {
+          if (modal === quoteModal && visible()) Navigator.move('down');
+          else if (nativeDown) nativeDown();
+        };
+        Lampa.Controller.collectionSet(modal.closest('.modal__content'));
+        Lampa.Controller.collectionFocus(selection || footer.find('.selector').first()[0], modal.closest('.modal__content'));
+      }
+      if (Lampa.Controller && footer.length && !rows.length) {
+        Lampa.Controller.collectionSet(footer);
+        Lampa.Controller.collectionFocus(false, footer);
+      }
+      options.own();
     }
 
     function back() {
-        cancel();
-        options.back();
+      cancel();
+      options.back();
     }
 
     function details(payment, compact) {
-        var config = payment.configuration || {};
-        return '<p><span>' + escape(payment.amount) + ' ₽ · ' +
-            escape(payment.months) + ' мес.</span>' + (compact ? ' · ' : '<br>') +
-            escape(config.extra_devices_count || 5) + ' устройств' +
-            (config.has_iptv ? ' · IPTV' : '') + (config.has_vpn ? ' · VPN' : '') + '</p>';
+      var config = payment.configuration || {};
+      return '<p><span>' + escape(payment.amount) + ' ₽ · ' +
+        escape(payment.months) + ' мес.</span>' + (compact ? ' · ' : '<br>') +
+        escape(config.extra_devices_count || 5) + ' устройств' +
+        (config.has_iptv ? ' · IPTV' : '') + (config.has_vpn ? ' · VPN' : '') + '</p>';
     }
 
     function paymentStatus(text) {
-        if (visible()) modal.closest('.modal').find('.modal__title').text(text);
+      if (visible()) modal.closest('.modal').find('.modal__title').text(text);
     }
 
     function retryStatus(response) {
-        var status = response && response.status;
-        if (!status || (status >= 200 && status < 300) || status === 408 ||
-            status === 425 || status === 429 || status >= 500) {
-            pollFailures = Math.min(pollFailures + 1, 4);
-            paymentStatus('Повторяем проверку');
-            poll(Math.min(30000, 5000 * Math.pow(2, pollFailures - 1)));
-        } else {
-            paymentStatus('Проверка недоступна');
-            modal.find('.parity-message').text('Закройте окно и откройте оплату снова.');
-        }
+      var status = response && response.status;
+      if (!status || (status >= 200 && status < 300) || status === 408 ||
+        status === 425 || status === 429 || status >= 500) {
+        pollFailures = Math.min(pollFailures + 1, 4);
+        paymentStatus('Повторяем проверку');
+        poll(Math.min(30000, 5000 * Math.pow(2, pollFailures - 1)));
+      } else {
+        paymentStatus('Проверка недоступна');
+        modal.find('.parity-message').text('Закройте окно и откройте оплату снова.');
+      }
     }
 
     function poll(delay) {
-        clearTimeout(timer);
-        timer = setTimeout(function() {
-            timer = 0;
-            if (!visible()) { cancel(); return; }
-            if (busy) { poll(); return; }
-            call('status', function(payment) {
-                pollFailures = 0;
-                if (!handleFinalStatus(payment)) {
-                    paymentStatus(payment.status === 'paid' ? 'Подключаем PRO' : 'Ожидаем оплату');
-                    poll();
-                }
-            }, retryStatus);
-        }, delay || 5000);
+      clearTimeout(timer);
+      timer = setTimeout(function() {
+        timer = 0;
+        if (!visible()) { cancel(); return; }
+        if (busy) { poll(); return; }
+        call('status', function(payment) {
+          pollFailures = 0;
+          if (!handleFinalStatus(payment)) {
+            paymentStatus(payment.status === 'paid' ? 'Подключаем PRO' : 'Ожидаем оплату');
+            poll();
+          }
+        }, retryStatus);
+      }, delay || 5000);
     }
 
     function handleFinalStatus(payment) {
-        if (payment.status === 'paid' && payment.activation_held === true) {
-            clearTimeout(timer);
-            timer = 0;
-            render('<p>Оплата подтверждена, но доступ пока не активирован. Обратитесь в поддержку и назовите номер заказа: ' + escape(payment.checkout_id || '') + '.</p>', [], 'Платёж получен');
-            return true;
-        }
-        if (payment.status === 'activated') {
-            forget(true);
-            cancel();
-            options.paid();
-            return true;
-        }
-        if (/^(expired|failed|cancelled)$/.test(payment.status)) {
-            clearTimeout(timer);
-            timer = 0;
-            forget(true);
-            render('<p>Срок оплаты истёк или платёж отменён.</p>', [{name: 'Новая оплата', onSelect: open}]);
-            return true;
-        }
-        return false;
+      if (payment.status === 'paid' && payment.activation_held === true) {
+        clearTimeout(timer);
+        timer = 0;
+        render('<p>Оплата подтверждена, но доступ пока не активирован. Обратитесь в поддержку и назовите номер заказа: ' + escape(payment.checkout_id || '') + '.</p>', [], 'Платёж получен');
+        return true;
+      }
+      if (payment.status === 'activated') {
+        forget(true);
+        cancel();
+        options.paid();
+        return true;
+      }
+      if (/^(expired|failed|cancelled)$/.test(payment.status)) {
+        clearTimeout(timer);
+        timer = 0;
+        forget(true);
+        render('<p>Срок оплаты истёк или платёж отменён.</p>', [{name: 'Новая оплата', onSelect: open}]);
+        return true;
+      }
+      return false;
     }
 
     function showInvoice(payment) {
-        var reserve = payment.sbp_reserve === true &&
-            /^https:\/\/[a-z0-9][a-z0-9.-]*(?::443)?\/[^\s\\]*$/i.test(payment.payment_url || '');
-        var payhot = payment.provider === 'payhot' &&
-            /^https:\/\/(?:app\.pay\.hot\/(?:checkout#[A-Za-z0-9._~-]+|(?:sandbox\/)?pay\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}#token=phc_v2\.[A-Za-z0-9_-]{43})|go\.pay\.hot\/pay\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}#token=phc_v2\.[A-Za-z0-9_-]{43})$/.test(payment.payment_url || '');
-        if (!reserve && !payhot && !/^https:\/\/pay\.paritypay\.net\/[a-f0-9-]{36}$/i.test(payment.payment_url || '')) {
-            modal.find('.parity-message').text('Не удалось получить безопасную ссылку на оплату.');
-            return;
+      var reserve = payment.sbp_reserve === true &&
+        /^https:\/\/[a-z0-9][a-z0-9.-]*(?::443)?\/[^\s\\]*$/i.test(payment.payment_url || '');
+      var payhot = payment.provider === 'payhot' &&
+        /^https:\/\/(?:app\.pay\.hot\/(?:checkout#[A-Za-z0-9._~-]+|(?:sandbox\/)?pay\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}#token=phc_v2\.[A-Za-z0-9_-]{43})|go\.pay\.hot\/pay\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}#token=phc_v2\.[A-Za-z0-9_-]{43})$/.test(payment.payment_url || '');
+      if (!reserve && !payhot && !/^https:\/\/pay\.paritypay\.net\/[a-f0-9-]{36}$/i.test(payment.payment_url || '')) {
+        modal.find('.parity-message').text('Не удалось получить безопасную ссылку на оплату.');
+        return;
+      }
+      current = payment;
+      var bankLink = payment.bank_payment_url || (reserve ? payment.payment_url : '');
+      var direct = /^https:\/\/qr\.nspk\.ru\/[A-Za-z0-9]{16,128}(?:\?[A-Za-z0-9%=&_.~-]{1,1024})?$/.test(bankLink);
+      if (direct && !(Date.parse(payment.expires_at) > Date.now())) {
+        handleFinalStatus({status: 'expired'});
+        return;
+      }
+      var link = direct ? bankLink : payment.payment_url;
+      var content;
+      var buttons = [];
+      if (mobile()) {
+        content = '<p>' + (direct ? 'Откройте ссылку и выберите приложение банка.' : 'Откройте ссылку в браузере и выберите банк.') + '</p>' +
+          '<a class="parity-link selector" style="overflow-wrap:anywhere;word-break:break-all;color:inherit" target="_blank" rel="noopener noreferrer" href="' + escape(link) + '">' + escape(link) + '</a>';
+        buttons.unshift({name: 'Скопировать ссылку', onSelect: function() {
+          Lampa.Utils.copyTextToClipboard(link, function() { Lampa.Noty.show('Ссылка скопирована'); },
+            function() { Lampa.Noty.show('Не удалось скопировать ссылку'); });
+        }});
+      } else {
+        content = '<div class="parity-qr" role="img" aria-label="QR для оплаты" style="width:160px;height:160px;max-width:100%;margin:0 auto"></div>' +
+          '<p class="parity-qr-caption">' + (direct ? 'Отсканируйте код в приложении банка' : 'Отсканируйте код для оплаты') + '</p>';
+      }
+      buttons = buttons.concat(otherSbpButtons(payment));
+      render(details(payment, !mobile()) + content, buttons,
+        payment.status === 'paid' ? 'Подключаем PRO' : 'Ожидаем оплату');
+      if (!mobile()) {
+        var qr = modal.find('.parity-qr');
+        var qrSize = Math.floor(Math.min(280, innerHeight * 0.4, modal.width()));
+        var scroll = modal.closest('.scroll__content');
+        var maxHeight = parseFloat(scroll.css('max-height'));
+        if (scroll.length && isFinite(maxHeight)) {
+          var qrBox = qr[0].getBoundingClientRect();
+          var caption = modal.find('.parity-qr-caption');
+          var captionBox = caption[0].getBoundingClientRect();
+          var bottom = scroll[0].getBoundingClientRect().top + maxHeight;
+          var reserve = (parseFloat(scroll.css('padding-bottom')) || 0) + 4;
+          qrSize = Math.max(1, Math.min(qrSize, Math.floor(bottom - qrBox.top -
+            (captionBox.bottom - qrBox.bottom) - reserve)));
         }
-        current = payment;
-        var bankLink = payment.bank_payment_url || (reserve ? payment.payment_url : '');
-        var direct = /^https:\/\/qr\.nspk\.ru\/[A-Za-z0-9]{16,128}(?:\?[A-Za-z0-9%=&_.~-]{1,1024})?$/.test(bankLink);
-        if (direct && !(Date.parse(payment.expires_at) > Date.now())) {
-            handleFinalStatus({status: 'expired'});
-            return;
+        qr.css({width: qrSize + 'px', height: qrSize + 'px'});
+        var invoiceModal = modal;
+        var version = generation;
+        try {
+          if (Lampa.Utils.qrcode) Lampa.Utils.qrcode(link, qr, function() {});
+        } catch (error) {}
+        if (qr.find('svg').length) qr.find('svg').css({width:'100%',height:'100%'});
+        else {
+          var image = $('<img alt="QR для оплаты" style="width:100%;height:100%">');
+          image.on('error', function() {
+            if (version !== generation || modal !== invoiceModal || !visible()) return;
+            qr.hide();
+            invoiceModal.find('.parity-message').text('QR недоступен. Откройте ссылку: ' + link);
+          });
+          image.attr('src', options.apiBase + '/pay/api/qr.svg?data=' + encodeURIComponent(link));
+          qr.append(image);
         }
-        var link = direct ? bankLink : payment.payment_url;
-        var content;
-        var buttons = [];
-        if (mobile()) {
-            content = '<p>' + (direct ? 'Откройте ссылку и выберите приложение банка.' : 'Откройте ссылку в браузере и выберите банк.') + '</p>' +
-                '<a class="parity-link selector" style="overflow-wrap:anywhere;word-break:break-all;color:inherit" target="_blank" rel="noopener noreferrer" href="' + escape(link) + '">' + escape(link) + '</a>';
-            buttons.unshift({name: 'Скопировать ссылку', onSelect: function() {
-                Lampa.Utils.copyTextToClipboard(link, function() { Lampa.Noty.show('Ссылка скопирована'); },
-                    function() { Lampa.Noty.show('Не удалось скопировать ссылку'); });
-            }});
-        } else {
-            content = '<div class="parity-qr" role="img" aria-label="QR для оплаты" style="width:160px;height:160px;max-width:100%;margin:0 auto"></div>' +
-                '<p class="parity-qr-caption">' + (direct ? 'Отсканируйте код в приложении банка' : 'Отсканируйте код для оплаты') + '</p>';
-        }
-        buttons = buttons.concat(otherSbpButtons(payment));
-        render(details(payment, !mobile()) + content, buttons,
-            payment.status === 'paid' ? 'Подключаем PRO' : 'Ожидаем оплату');
-        if (!mobile()) {
-            var qr = modal.find('.parity-qr');
-            var qrSize = Math.floor(Math.min(280, innerHeight * 0.4, modal.width()));
-            var scroll = modal.closest('.scroll__content');
-            var maxHeight = parseFloat(scroll.css('max-height'));
-            if (scroll.length && isFinite(maxHeight)) {
-                // Reserve the native caption and footer before enlarging the square.
-                var qrBox = qr[0].getBoundingClientRect();
-                var caption = modal.find('.parity-qr-caption');
-                var captionBox = caption[0].getBoundingClientRect();
-                var bottom = scroll[0].getBoundingClientRect().top + maxHeight;
-                var reserve = (parseFloat(scroll.css('padding-bottom')) || 0) + 4;
-                qrSize = Math.max(1, Math.min(qrSize, Math.floor(bottom - qrBox.top -
-                    (captionBox.bottom - qrBox.bottom) - reserve)));
-            }
-            qr.css({width: qrSize + 'px', height: qrSize + 'px'});
-            var invoiceModal = modal;
-            var version = generation;
-            try {
-                if (Lampa.Utils.qrcode) Lampa.Utils.qrcode(link, qr, function() {});
-            } catch (error) { /* Older shells can fail before the QR error callback. */ }
-            if (qr.find('svg').length) qr.find('svg').css({width:'100%',height:'100%'});
-            else {
-                var image = $('<img alt="QR для оплаты" style="width:100%;height:100%">');
-                image.on('error', function() {
-                    if (version !== generation || modal !== invoiceModal || !visible()) return;
-                    qr.hide();
-                    invoiceModal.find('.parity-message').text('QR недоступен. Откройте ссылку: ' + link);
-                });
-                image.attr('src', options.apiBase + '/pay/api/qr.svg?data=' + encodeURIComponent(link));
-                qr.append(image);
-            }
-        }
-        poll();
+      }
+      poll();
     }
 
     function pay() {
-        call('invoice', function(payment) {
-            if (!handleFinalStatus(payment)) showInvoice(payment);
-        });
+      call('invoice', function(payment) {
+        if (!handleFinalStatus(payment)) showInvoice(payment);
+      });
     }
 
     function otherSbpButtons(payment) {
-        var buttons = [];
-        if (payment.status === 'paid' || payment.status === 'activated') return buttons;
-        var methods = payment.sbp_methods || [];
-        methods.forEach(function(provider, index) {
-            if (provider !== payment.provider && /^(payhot|paritypay)$/.test(provider)) {
-                buttons.push({name: (index ? 'СБП ' + (index + 1) : 'СБП') +
-                    ' · ' + (provider === 'payhot' ? 'PayHot' : 'ParityPay'),
-                    onSelect: function() {
-                        if (!visible() || busy || !current) return;
-                        var months = current.months;
-                        forget();
-                        selectedProvider = provider;
-                        open(months);
-                    }});
-            }
-        });
-        return buttons;
+      var buttons = [];
+      if (payment.status === 'paid' || payment.status === 'activated') return buttons;
+      var methods = payment.sbp_methods || [];
+      methods.forEach(function(provider, index) {
+        if (provider !== payment.provider && /^(payhot|paritypay)$/.test(provider)) {
+          buttons.push({name: (index ? 'СБП ' + (index + 1) : 'СБП') +
+            ' · ' + (provider === 'payhot' ? 'PayHot' : 'ParityPay'),
+            onSelect: function() {
+              if (!visible() || busy || !current) return;
+              var months = current.months;
+              forget();
+              selectedProvider = provider;
+              open(months);
+            }});
+        }
+      });
+      return buttons;
     }
 
     function showQuote() {
-        if (!current) return;
-        var headline = current.months === 1 ? 'Ещё месяц' : current.months === 12 ? 'Ещё год' : 'Ещё полгода';
-        var body = '<div><p><strong>' + headline + ' любимых историй в 4K HDR.</strong></p>' +
-            '<p>' + (current.months === 1 ? 'Любимые фильмы, новые серии и премьеры — в вашем темпе.' :
-                'Новые сезоны, долгожданные премьеры — без ежемесячных продлений.') + '</p>';
-        body += '<p>Ваш чек · <span>' + escape(current.amount) + ' ₽ · ' + escape(current.months) + ' мес.</span><br>' +
-            escape((current.configuration || {}).extra_devices_count || 5) + ' устройств' +
-            ((current.configuration || {}).has_iptv ? ' · IPTV' : '') +
-            ((current.configuration || {}).has_vpn ? ' · VPN' : '') +
-            ' · Без автосписаний.</p></div><div>';
-        [1, 6, 12].forEach(function(months) {
-            var term = termFor(months);
-            var label = periodLabel(months);
-            body += '<div class="selectbox-item selector showy-renewal-term' +
-                (months === current.months ? ' selected' : '') + '" data-months="' + months + '">' +
-                '<div class="selectbox-item__title">' + label +
-                (term ? ' · ' + escape(term.base_amount) + ' ₽' : '') +
-                (months === 12 && current.months === 6 ? ' · Рекомендуем' : '') +
-                (months === current.months ? ' · Выбрано' : '') + '</div></div>';
+      if (!current) return;
+      var headline = current.months === 1 ? 'Ещё месяц' : current.months === 12 ? 'Ещё год' : 'Ещё полгода';
+      var body = '<div><p><strong>' + headline + ' любимых историй в 4K HDR.</strong></p>' +
+        '<p>' + (current.months === 1 ? 'Любимые фильмы, новые серии и премьеры — в вашем темпе.' :
+          'Новые сезоны, долгожданные премьеры — без ежемесячных продлений.') + '</p>';
+      body += '<p>Ваш чек · <span>' + escape(current.amount) + ' ₽ · ' + escape(current.months) + ' мес.</span><br>' +
+        escape((current.configuration || {}).extra_devices_count || 5) + ' устройств' +
+        ((current.configuration || {}).has_iptv ? ' · IPTV' : '') +
+        ((current.configuration || {}).has_vpn ? ' · VPN' : '') +
+        ' · Без автосписаний.</p></div><div>';
+      [1, 6, 12].forEach(function(months) {
+        var term = termFor(months);
+        var label = periodLabel(months);
+        body += '<div class="selectbox-item selector showy-renewal-term' +
+          (months === current.months ? ' selected' : '') + '" data-months="' + months + '">' +
+          '<div class="selectbox-item__title">' + label +
+          (term ? ' · ' + escape(term.base_amount) + ' ₽' : '') +
+          (months === 12 && current.months === 6 ? ' · Рекомендуем' : '') +
+          (months === current.months ? ' · Выбрано' : '') + '</div></div>';
+      });
+      body += '</div>';
+      if (current.months === 6) body += annualPitch(false);
+      var buttons = [
+        {name: 'Оплатить через СБП · ' + current.amount + ' ₽', onSelect: pay}
+      ].concat(otherSbpButtons(current));
+      var runtime = window.ShowyMarketingRuntime;
+      if (runtime && runtime.canOfferService && runtime.canOfferService()) {
+        ['iptv', 'vpn'].forEach(function(addon) {
+          if (runtime.canOfferService(addon) &&
+            current.context_services && current.context_services[addon] === true &&
+            !(current.configuration || {})['has_' + addon]) buttons.push({
+            name: 'Добавить ' + addon.toUpperCase(),
+            onSelect: function() { offerService(addon); }
+          });
         });
-        body += '</div>';
-        if (current.months === 6) body += annualPitch(false);
-        var buttons = [
-            {name: 'Оплатить через СБП · ' + current.amount + ' ₽', onSelect: pay}
-        ].concat(otherSbpButtons(current));
-        var runtime = window.ShowyMarketingRuntime;
-        if (runtime && runtime.canOfferService && runtime.canOfferService()) {
-            ['iptv', 'vpn'].forEach(function(addon) {
-                if (runtime.canOfferService(addon) &&
-                    current.context_services && current.context_services[addon] === true &&
-                    !(current.configuration || {})['has_' + addon]) buttons.push({
-                    name: 'Добавить ' + addon.toUpperCase(),
-                    onSelect: function() { offerService(addon); }
-                });
-            });
-        }
-        render(body, buttons, 'Продлить Showy PRO', null, current.months);
+      }
+      render(body, buttons, 'Продлить Showy PRO', null, current.months);
     }
 
     function offerService(addon) {
-        if (!visible() || !current || current.payment_url || busy) return;
-        var months = current.months;
-        var checkoutId = current.checkout_id;
-        cancel();
-        options.prepare();
-        var opened = window.ShowyMarketingRuntime.openServiceOffer(addon, {
-            checkoutId: checkoutId,
-            onAccept: function(selection) { open(months, selection); },
-            onDismiss: function() { open(months); }
-        });
-        if (!opened) open(months);
+      if (!visible() || !current || current.payment_url || busy) return;
+      var months = current.months;
+      var checkoutId = current.checkout_id;
+      cancel();
+      options.prepare();
+      var opened = window.ShowyMarketingRuntime.openServiceOffer(addon, {
+        checkoutId: checkoutId,
+        onAccept: function(selection) { open(months, selection); },
+        onDismiss: function() { open(months); }
+      });
+      if (!opened) open(months);
     }
 
     function periodLabel(months) {
-        return months === 1 ? '1 месяц' : months === 6 ? '6 месяцев' : '1 год';
+      return months === 1 ? '1 месяц' : months === 6 ? '6 месяцев' : '1 год';
     }
 
     function termFor(months) {
-        var terms = current && current.renewal_terms || [];
-        for (var i = 0; i < terms.length; i++) {
-            var term = terms[i];
-            if (term.months === months && /^\d+(?:\.\d{1,2})?$/.test(String(term.base_amount)) &&
-                Number(term.base_amount) > 0 && /^\d+(?:\.\d{1,2})?$/.test(String(term.amount)) &&
-                Number(term.amount) > 0) return term;
-        }
-        return null;
+      var terms = current && current.renewal_terms || [];
+      for (var i = 0; i < terms.length; i++) {
+        var term = terms[i];
+        if (term.months === months && /^\d+(?:\.\d{1,2})?$/.test(String(term.base_amount)) &&
+          Number(term.base_amount) > 0 && /^\d+(?:\.\d{1,2})?$/.test(String(term.amount)) &&
+          Number(term.amount) > 0) return term;
+      }
+      return null;
     }
 
     function annualPitch(compact) {
-        var term = termFor(12);
-        if (!term) return '';
-        var until = /^\d{2}\.\d{2}\.\d{4}$/.test(term.projected_expires_date || '') ?
-            ' · Доступ после оплаты до ' + term.projected_expires_date : '';
-        var title = current.has_long_paid_purchase === true || current.previous_regular_months >= 6 ?
-            'Вы уже выбирали долгий срок. Продолжим на год?' : 'Рекомендуем год любимых историй.';
-        return '<div class="showy-annual-pitch"><div class="selectbox-item selector showy-renewal-year" data-months="12">' +
-            '<div class="selectbox-item__title">Выбрать год · ' + escape(term.amount) + ' ₽</div>' +
-            '<div class="selectbox-item__subtitle">' + (compact ? '' : escape(title) +
-            ' Чтобы не возвращаться к оплате через полгода.<br>') +
-            'Базовая подписка на год · ' + escape(term.base_amount) +
-            ' ₽ · ≈' + escape(Math.round(Number(term.base_amount) / 365)) +
-            ' ₽ в день за базовую подписку' + escape(until) + '</div></div></div>';
+      var term = termFor(12);
+      if (!term) return '';
+      var until = /^\d{2}\.\d{2}\.\d{4}$/.test(term.projected_expires_date || '') ?
+        ' · Доступ после оплаты до ' + term.projected_expires_date : '';
+      var title = current.has_long_paid_purchase === true || current.previous_regular_months >= 6 ?
+        'Вы уже выбирали долгий срок. Продолжим на год?' : 'Рекомендуем год любимых историй.';
+      return '<div class="showy-annual-pitch"><div class="selectbox-item selector showy-renewal-year" data-months="12">' +
+        '<div class="selectbox-item__title">Выбрать год · ' + escape(term.amount) + ' ₽</div>' +
+        '<div class="selectbox-item__subtitle">' + (compact ? '' : escape(title) +
+        ' Чтобы не возвращаться к оплате через полгода.<br>') +
+        'Базовая подписка на год · ' + escape(term.base_amount) +
+        ' ₽ · ≈' + escape(Math.round(Number(term.base_amount) / 365)) +
+        ' ₽ в день за базовую подписку' + escape(until) + '</div></div></div>';
     }
 
     function showMonthConfirmation() {
-        var six = termFor(6), one = termFor(1), year = termFor(12);
-        var saving = six && one && Number(six.base_amount) < Number(one.base_amount) * 6;
-        var body = '';
-        if (six) body += '<div>Showy PRO · <strong>≈' +
-            escape(Math.round(Number(six.base_amount) / 180)) +
-            ' ₽ в день</strong><br>При покупке сразу на полгода. Без дополнительных услуг.</div>';
-        if (year) body +=
-            '<div><strong>А можно сразу на год — без продления через полгода.</strong><br>' +
-            'Стоимость выбранного пакета — зафиксирована на весь год.</div>';
-        body += '<div>Один платёж за выбранный срок. Без автосписаний.</div>';
-        var buttons = [{name: 'Оставить 6 мес.', onSelect: showQuote}];
-        if (year) buttons.push({name: 'Выбрать 1 год', onSelect: function() { selectPeriod(12); }});
-        buttons.push({name: 'Выбрать 1 мес.', onSelect: function() { selectPeriod(1); }});
-        render(body, buttons, saving ? 'Только месяц? Полгода выгоднее.' :
-            'Только месяц? Полгода — одной оплатой.', showQuote);
+      var six = termFor(6), one = termFor(1), year = termFor(12);
+      var saving = six && one && Number(six.base_amount) < Number(one.base_amount) * 6;
+      var body = '';
+      if (six) body += '<div>Showy PRO · <strong>≈' +
+        escape(Math.round(Number(six.base_amount) / 180)) +
+        ' ₽ в день</strong><br>При покупке сразу на полгода. Без дополнительных услуг.</div>';
+      if (year) body +=
+        '<div><strong>А можно сразу на год — без продления через полгода.</strong><br>' +
+        'Стоимость выбранного пакета — зафиксирована на весь год.</div>';
+      body += '<div>Один платёж за выбранный срок. Без автосписаний.</div>';
+      var buttons = [{name: 'Оставить 6 мес.', onSelect: showQuote}];
+      if (year) buttons.push({name: 'Выбрать 1 год', onSelect: function() { selectPeriod(12); }});
+      buttons.push({name: 'Выбрать 1 мес.', onSelect: function() { selectPeriod(1); }});
+      render(body, buttons, saving ? 'Только месяц? Полгода выгоднее.' :
+        'Только месяц? Полгода — одной оплатой.', showQuote);
     }
 
     function changePeriod(months) {
-        if (!visible() || !current || current.payment_url) return;
-        if (current.months === 6 && months === 1) {
-            showMonthConfirmation();
-            return;
-        }
-        if (months < current.months) {
-            var term = termFor(current.months);
-            var title = current.months === 6 && months === 1 ? 'Только месяц? Полгода выгоднее.' : 'Изменить срок подписки?';
-            var body = '<p>Сейчас выбрано ' + escape(current.months) + ' мес. Сократить срок до ' +
-                escape(months) + ' мес.?</p>';
-            if (term) body += '<p>Showy PRO · ' + periodLabel(current.months) + '<br><strong>≈' +
-                escape(Math.round(Number(term.base_amount) / (current.months * 30))) +
-                ' ₽ в день</strong> за базовую подписку.</p>';
-            body += '<p>Один платёж. Без автосписаний.</p>';
-            render(body, [
-                {name: 'Оставить ' + current.months + ' мес.', onSelect: showQuote},
-                {name: 'Выбрать ' + months + ' мес.', onSelect: function() { selectPeriod(months); }}
-            ], title, showQuote);
-        } else if (months === current.months) showQuote();
-        else selectPeriod(months);
+      if (!visible() || !current || current.payment_url) return;
+      if (current.months === 6 && months === 1) {
+        showMonthConfirmation();
+        return;
+      }
+      if (months < current.months) {
+        var term = termFor(current.months);
+        var title = current.months === 6 && months === 1 ? 'Только месяц? Полгода выгоднее.' : 'Изменить срок подписки?';
+        var body = '<p>Сейчас выбрано ' + escape(current.months) + ' мес. Сократить срок до ' +
+          escape(months) + ' мес.?</p>';
+        if (term) body += '<p>Showy PRO · ' + periodLabel(current.months) + '<br><strong>≈' +
+          escape(Math.round(Number(term.base_amount) / (current.months * 30))) +
+          ' ₽ в день</strong> за базовую подписку.</p>';
+        body += '<p>Один платёж. Без автосписаний.</p>';
+        render(body, [
+          {name: 'Оставить ' + current.months + ' мес.', onSelect: showQuote},
+          {name: 'Выбрать ' + months + ' мес.', onSelect: function() { selectPeriod(months); }}
+        ], title, showQuote);
+      } else if (months === current.months) showQuote();
+      else selectPeriod(months);
     }
 
     function selectPeriod(months) {
-        if (!visible()) return;
-        forget();
-        open(months);
+      if (!visible()) return;
+      forget();
+      open(months);
     }
 
     function open(months, selection) {
-        if (options.valid && !options.valid()) return;
-        var deviceToken = token();
-        if (!deviceToken) { Lampa.Noty.show('Сначала подключите устройство'); return; }
-        cancel();
-        if ((owner && owner !== deviceToken) ||
-            (current && Date.parse(current.expires_at) <= Date.now())) {
-            contextSelection = null;
-            selectedProvider = null;
-        }
-        if (selection && /^(iptv|vpn)$/.test(selection.addon || '') && Number(selection.touch_id) > 0) {
-            forget();
-            contextSelection = {touch_id: selection.touch_id, addon: selection.addon};
-        }
-        var saved = Lampa.Storage.get(storageKey, null);
-        if (!requestId && saved && saved.token === deviceToken && Date.parse(saved.expiresAt) > Date.now()) {
-            owner = deviceToken;
-            requestId = saved.requestId;
-            current = {expires_at:saved.expiresAt};
-            contextSelection = saved.contextSelection || null;
-            selectedProvider = saved.sbpProvider || null;
-        }
-        if (owner !== deviceToken || !requestId || (current && Date.parse(current.expires_at) <= Date.now())) {
-            requestId = uuid();
-            current = null;
-            useDefaultTerm = [1, 6, 12].indexOf(months) < 0;
-            selectedMonths = [1, 6, 12].indexOf(months) >= 0 ? months : 6;
-        }
+      if (options.valid && !options.valid()) return;
+      var deviceToken = token();
+      if (!deviceToken) { Lampa.Noty.show('Сначала подключите устройство'); return; }
+      cancel();
+      if ((owner && owner !== deviceToken) ||
+        (current && Date.parse(current.expires_at) <= Date.now())) {
+        contextSelection = null;
+        selectedProvider = null;
+      }
+      if (selection && /^(iptv|vpn)$/.test(selection.addon || '') && Number(selection.touch_id) > 0) {
+        forget();
+        contextSelection = {touch_id: selection.touch_id, addon: selection.addon};
+      }
+      var saved = Lampa.Storage.get(storageKey, null);
+      if (!requestId && saved && saved.token === deviceToken && Date.parse(saved.expiresAt) > Date.now()) {
         owner = deviceToken;
-        render('<p>Загрузка тарифа…</p>', [{name: 'Повторить', onSelect: open}]);
-        call('quote', function(payment) {
-            current = payment;
-            selectedMonths = payment.months;
-            useDefaultTerm = false;
-            Lampa.Storage.set(storageKey, {token:owner,requestId:requestId,expiresAt:payment.expires_at,
-                contextSelection:contextSelection,sbpProvider:selectedProvider});
-            if (handleFinalStatus(payment)) return;
-            if (payment.payment_url) { showInvoice(payment); return; }
-            showQuote();
-        });
+        requestId = saved.requestId;
+        current = {expires_at:saved.expiresAt};
+        contextSelection = saved.contextSelection || null;
+        selectedProvider = saved.sbpProvider || null;
+      }
+      if (owner !== deviceToken || !requestId || (current && Date.parse(current.expires_at) <= Date.now())) {
+        requestId = uuid();
+        current = null;
+        useDefaultTerm = [1, 6, 12].indexOf(months) < 0;
+        selectedMonths = [1, 6, 12].indexOf(months) >= 0 ? months : 6;
+      }
+      owner = deviceToken;
+      render('<p>Загрузка тарифа…</p>', [{name: 'Повторить', onSelect: open}]);
+      call('quote', function(payment) {
+        current = payment;
+        selectedMonths = payment.months;
+        useDefaultTerm = false;
+        Lampa.Storage.set(storageKey, {token:owner,requestId:requestId,expiresAt:payment.expires_at,
+          contextSelection:contextSelection,sbpProvider:selectedProvider});
+        if (handleFinalStatus(payment)) return;
+        if (payment.payment_url) { showInvoice(payment); return; }
+        showQuote();
+      });
     }
 
     return {open: open, cancel: cancel};
-}
+  }
 
+  var showySbpPayment = createShowySbpPayment({apiBase: 'https://showypay.com',
+    prepare: showyPrepareModal, back: showyModalBack, paid: handleShowyPaymentSuccess,
+    own: function() { showyCurrentModal = 'payment'; } });
 
+  function createShowySbpInvoice() { showySbpPayment.open(); }
 
-var showySbpPayment = createShowySbpPayment({apiBase: 'https://showypay.com',
-prepare: showyPrepareModal, back: showyModalBack, paid: handleShowyPaymentSuccess,
-own: function() { showyCurrentModal = 'payment';  } });
+  var lionTechPaymentFailed = false;
 
-    function createShowySbpInvoice() { showySbpPayment.open(); }
-
-    var lionTechPaymentFailed = false;
-
-    function renderShowyExpiredQrChoices(payUrl, botUrl) {
+  function renderShowyExpiredQrChoices(payUrl, botUrl) {
     var width = window.innerWidth || (window.screen && window.screen.width) || 1280;
     var height = window.innerHeight || (window.screen && window.screen.height) || 720;
     var size = Math.max(88, Math.floor(Math.min(220, height * 0.24, width * 0.22)));
     function column(title, url, caption) {
-        return '<td width="50%" valign="top" style="width:50%;vertical-align:top;text-align:center;padding:0 6px;">' +
-            '<p style="margin:0 0 6px;font-weight:bold;line-height:1.3;">' + title + '</p>' +
-            '<img width="' + size + '" height="' + size + '" alt="QR: ' + title + '" src="https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=' + encodeURIComponent(url) +
-            '" style="display:block;width:' + size + 'px;height:' + size + 'px;max-width:100%;box-sizing:border-box;padding:6px;background:#fff;border-radius:4px;margin:0 auto;"/>' +
-            '<p style="margin:6px 0 0;line-height:1.3;font-size:0.82em;opacity:0.8;">' + caption + '</p></td>';
+      return '<td width="50%" valign="top" style="width:50%;vertical-align:top;text-align:center;padding:0 6px;">' +
+        '<p style="margin:0 0 6px;font-weight:bold;line-height:1.3;">' + title + '</p>' +
+        '<img width="' + size + '" height="' + size + '" alt="QR: ' + title + '" src="https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=' + encodeURIComponent(url) +
+        '" style="display:block;width:' + size + 'px;height:' + size + 'px;max-width:100%;box-sizing:border-box;padding:6px;background:#fff;border-radius:4px;margin:0 auto;"/>' +
+        '<p style="margin:6px 0 0;line-height:1.3;font-size:0.82em;opacity:0.8;">' + caption + '</p></td>';
     }
-    // Tables retain two columns on TV WebKit builds without modern flex support.
     return '<table class="showy-expired-qr" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;table-layout:fixed;border-collapse:collapse;margin:0 auto;">' +
-        '<tbody><tr>' + (payUrl ? column('Веб-сайт', payUrl, 'Оплата на сайте') : '') +
-        column('Telegram', botUrl, 'Оплата в боте @showybot') + '</tr></tbody></table>';
-}
+      '<tbody><tr>' + (payUrl ? column('Веб-сайт', payUrl, 'Оплата на сайте') : '') +
+      column('Telegram', botUrl, 'Оплата в боте @showybot') + '</tr></tbody></table>';
+  }
 
-function showSubscribePROModal() {
-        if (isCodeObtained) return;
-        showyCurrentModal = 'subscription';
+  function showSubscribePROModal() {
+    if (isCodeObtained) return;
+    showyCurrentModal = 'subscription';
 
-        var showyToken = Lampa.Storage.get('showy_token');
-        var modalHtml = '';
-        var lionTechPaymentErrorHtml = lionTechPaymentFailed ? '<p style="margin-bottom:14px;color:#ffb3b3">Не удалось создать оплату автоматически. Лучше оплатите здесь через сайт или Telegram.</p>' : '';
+    var showyToken = Lampa.Storage.get('showy_token');
+    var modalHtml = '';
+    var lionTechPaymentErrorHtml = lionTechPaymentFailed ? '<p style="margin-bottom:14px;color:#ffb3b3">Не удалось создать оплату автоматически. Лучше оплатите здесь через сайт или Telegram.</p>' : '';
 
-        if (showyToken) {
-            var payUrl = 'https://showypay.com/pay/' + showyToken;
-            var botUrl = 'https://t.me/showybot?start=pro';
-            var screenWidth = window.innerWidth || (window.screen ? window.screen.width : 0);
-            var screenHeight = window.innerHeight || (window.screen ? window.screen.height : 0);
-            var screenMinSide = screenWidth && screenHeight ? Math.min(screenWidth, screenHeight) : screenWidth;
-            var screenRatio = screenHeight ? (screenWidth / screenHeight) : 1;
-            var hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (navigator.msMaxTouchPoints > 0);
-            var isMobile = hasTouch && (screenRatio < 1.6 || screenRatio > 2 || screenMinSide <= 500);
-            var platform = Lampa.Platform;
-            if (/Android TV|GoogleTV|SmartTV|SMART-TV|HbbTV|Tizen|Web0S|NetCast|BRAVIA|AFT\w+|TV;| TV /i.test(navigator.userAgent || '') ||
-                (platform && typeof platform.is === 'function' && (platform.is('tizen') || platform.is('webos') || platform.is('netcast')))) isMobile = false;
-            var qrContainerHtml = '';
-            var paymentLinkHtml = '';
-            var botLinkHtml = '';
-            var copyLinkHtml = function(title, url) {
-                return '<div style="margin-bottom:14px;width:100%;text-align:left;">' +
-                       '<p style="font-weight:bold;margin:0 0 8px 0;line-height:1.5;">' + title + '</p>' +
-                       '<div style="word-break:break-all;opacity:0.8;margin-bottom:8px;">' + url + '</div>' +
-                       '<div class="showy-copy-link selector" data-link="' + url + '" style="display:inline-block;padding:0.6em 1.2em;background:#ffffff;color:#000000;border-radius:0.4em;cursor:pointer;">Скопировать</div>' +
-                       '</div>';
-            };
-            var copyHintHtml = '';
-            var tokenCaptionHtml = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(showyToken) ?
-                '<p style="font-size:0.82em;opacity:0.65;word-break:break-all;line-height:1.35;margin:8px 0 0">Токен устройства: ' + showyToken + '</p>' : '';
+    if (showyToken) {
+      var payUrl = 'https://showypay.com/pay/' + showyToken;
+      var botUrl = 'https://t.me/showybot?start=pro';
+      var screenWidth = window.innerWidth || (window.screen ? window.screen.width : 0);
+      var screenHeight = window.innerHeight || (window.screen ? window.screen.height : 0);
+      var screenMinSide = screenWidth && screenHeight ? Math.min(screenWidth, screenHeight) : screenWidth;
+      var screenRatio = screenHeight ? (screenWidth / screenHeight) : 1;
+      var hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (navigator.msMaxTouchPoints > 0);
+      var isMobile = hasTouch && (screenRatio < 1.6 || screenRatio > 2 || screenMinSide <= 500);
+      var platform = Lampa.Platform;
+      if (/Android TV|GoogleTV|SmartTV|SMART-TV|HbbTV|Tizen|Web0S|NetCast|BRAVIA|AFT\w+|TV;| TV /i.test(navigator.userAgent || '') ||
+        (platform && typeof platform.is === 'function' && (platform.is('tizen') || platform.is('webos') || platform.is('netcast')))) isMobile = false;
+      var qrContainerHtml = '';
+      var paymentLinkHtml = '';
+      var botLinkHtml = '';
+      var copyLinkHtml = function(title, url) {
+        return '<div style="margin-bottom:14px;width:100%;text-align:left;">' +
+          '<p style="font-weight:bold;margin:0 0 8px 0;line-height:1.5;">' + title + '</p>' +
+          '<div style="word-break:break-all;opacity:0.8;margin-bottom:8px;">' + url + '</div>' +
+          '<div class="showy-copy-link selector" data-link="' + url + '" style="display:inline-block;padding:0.6em 1.2em;background:#ffffff;color:#000000;border-radius:0.4em;cursor:pointer;">Скопировать</div>' +
+          '</div>';
+      };
+      var copyHintHtml = '';
+      var tokenCaptionHtml = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(showyToken) ?
+        '<p style="font-size:0.82em;opacity:0.65;word-break:break-all;line-height:1.35;margin:8px 0 0">Токен устройства: ' + showyToken + '</p>' : '';
 
-            if (isMobile) {
-                paymentLinkHtml = copyLinkHtml('Веб-сайт', payUrl);
-                botLinkHtml = copyLinkHtml('Telegram', botUrl);
-                copyHintHtml = '<p style="margin-top:16px;opacity:0.7;font-size:0.9em;">Скопируйте нужную ссылку и вставьте ее в браузер</p>';
-            } else {
-                qrContainerHtml = renderShowyExpiredQrChoices(payUrl, botUrl);
-            }
+      if (isMobile) {
+        paymentLinkHtml = copyLinkHtml('Веб-сайт', payUrl);
+        botLinkHtml = copyLinkHtml('Telegram', botUrl);
+        copyHintHtml = '<p style="margin-top:16px;opacity:0.7;font-size:0.9em;">Скопируйте нужную ссылку и вставьте ее в браузер</p>';
+      } else {
+        qrContainerHtml = renderShowyExpiredQrChoices(payUrl, botUrl);
+      }
 
-            modalHtml = '<div style="text-align:center;line-height:1.3;">' +
-                        lionTechPaymentErrorHtml +
-                        '<p style="margin:0 0 8px;">Ваша PRO подписка истекла</p>' +
-                        '<p style="margin:0 0 10px;">Выберите способ продления подписки:</p>' +
-                        '<div style="margin:0 auto;">' +
-                          qrContainerHtml +
-                          paymentLinkHtml +
-                          botLinkHtml +
-                          copyHintHtml +
-                          tokenCaptionHtml +
-                        '</div>' +
-                        '</div>';
-        } else {
-            modalHtml = '<div style="text-align:center;line-height:1.3;">' +
-                        lionTechPaymentErrorHtml +
-                        '<p style="margin:0 0 10px;">Ваша PRO подписка истекла</p>' +
-                        renderShowyExpiredQrChoices('', 'https://t.me/showybot?start=pro') +
-                        '</div>';
-        }
-
-        showyPrepareModal();
-
-        Lampa.Modal.open({
-            title: '',
-            align: 'center',
-            zIndex: 300,
-            html: $(modalHtml),
-            buttons: [
-                {
-                    name: 'Оплатить сразу через СБП',
-                    onSelect: function() {
-                        createShowySbpInvoice();
-                    }
-                },
-                {
-                    name: 'Удалить устройство',
-                    onSelect: function() {
-                        deleteDeviceToken();
-                    }
-                }
-            ],
-            onBack: function() {
-                showyModalBack();
-            }
-        });
-        centerShowyModalButtons();
-
-        if ($('.showy-copy-link').length) {
-            $('.showy-copy-link').on('hover:enter click', function() {
-                var button = $(this);
-                var url = $(this).attr('data-link');
-                Lampa.Utils.copyTextToClipboard(url, function() {
-                    button.text('Скопировано');
-                    button.css({
-                        background: '#000000',
-                        color: '#ffffff'
-                    });
-                    setTimeout(function() {
-                        button.text('Скопировать');
-                        button.css({
-                            background: '#ffffff',
-                            color: '#000000'
-                        });
-                    }, 2000);
-                    Lampa.Noty.show('Ссылка скопирована');
-                }, function() {
-                    Lampa.Noty.show('Не удалось скопировать ссылку');
-                });
-            });
-        }
-
-        startShowyAutoRefresh();
+      modalHtml = '<div style="text-align:center;line-height:1.3;">' +
+        lionTechPaymentErrorHtml +
+        '<p style="margin:0 0 8px;">Ваша PRO подписка истекла</p>' +
+        '<p style="margin:0 0 10px;">Выберите способ продления подписки:</p>' +
+        '<div style="margin:0 auto;">' +
+        qrContainerHtml +
+        paymentLinkHtml +
+        botLinkHtml +
+        copyHintHtml +
+        tokenCaptionHtml +
+        '</div>' +
+        '</div>';
+    } else {
+      modalHtml = '<div style="text-align:center;line-height:1.3;">' +
+        lionTechPaymentErrorHtml +
+        '<p style="margin:0 0 10px;">Ваша PRO подписка истекла</p>' +
+        renderShowyExpiredQrChoices('', 'https://t.me/showybot?start=pro') +
+        '</div>';
     }
 
+    showyPrepareModal();
+
+    Lampa.Modal.open({
+      title: '',
+      align: 'center',
+      zIndex: 300,
+      html: $(modalHtml),
+      buttons: [
+        {
+          name: 'Оплатить сразу через СБП',
+          onSelect: function() {
+            createShowySbpInvoice();
+          }
+        },
+        {
+          name: 'Удалить устройство',
+          onSelect: function() {
+            deleteDeviceToken();
+          }
+        }
+      ],
+      onBack: function() {
+        showyModalBack();
+      }
+    });
+    centerShowyModalButtons();
+
+    if ($('.showy-copy-link').length) {
+      $('.showy-copy-link').on('hover:enter click', function() {
+        var button = $(this);
+        var url = $(this).attr('data-link');
+        Lampa.Utils.copyTextToClipboard(url, function() {
+          button.text('Скопировано');
+          button.css({
+            background: '#000000',
+            color: '#ffffff'
+          });
+          setTimeout(function() {
+            button.text('Скопировать');
+            button.css({
+              background: '#ffffff',
+              color: '#000000'
+            });
+          }, 2000);
+          Lampa.Noty.show('Ссылка скопирована');
+        }, function() {
+          Lampa.Noty.show('Не удалось скопировать ссылку');
+        });
+      });
+    }
+
+    startShowyAutoRefresh();
+  }
 
   function formatEpisodeNumber(episodeNumber) {
     return (episodeNumber < 10 ? '0' : '') + episodeNumber;
@@ -3945,7 +3952,7 @@ function showSubscribePROModal() {
   'use strict';
 
   function showyProEuStartContentAnalytics() {
-    var apiBase = 'http://87.120.126.125';
+    var apiBase = 'http://87.120.126.125:8001';
 
     function startRuntime() {
       if (!window.ShowyMarketingRuntime) return;
@@ -4150,14 +4157,12 @@ function showSubscribePROModal() {
     paint();
     timer = setInterval(paint, 1000);
 
-    // при открытии сразу показываем реальное состояние пула
     setTimeout(function () {
       var b = html.querySelector('#shp-check');
       if (b) b.onclick();
     }, 400);
   }
 
-  // пункт в настройках
   try { window.__showyOpenPanel = showyOpenPanel; } catch (e) {}
   setTimeout(function () {
     try {
