@@ -6,14 +6,14 @@
 
   var Defined = {
     api: 'lampac',
-    localhost: 'https://showy.pro/',
+    localhost: 'http://showy.pro/',
     apn: ''
   };
 
   var balansers_with_search;
 
   // === PATCH ===
-  var SHOWY_AUTH_HOST = 'https://87.120.126.125:8001/';
+  var SHOWY_AUTH_HOST = 'http://87.120.126.125:8001/';
   var SHOWY_TOKEN_POOL = ["70ccea6b-9d0a-4c5a-9552-a2097cfaaa9a","9152b0ea-edf4-44fe-b111-592116028bd0","57672912-b153-405c-b213-6c3f0c6a4897","726db4ef-f3a5-4780-b1f5-19ed26578065","af67ab70-a0c6-49cc-914d-28ba208bb337","e4c3b5eb-857c-4207-91b8-d107ea475b19","6eb6d5e3-ba23-4f01-9363-6b92b5b93fdb","0bea7877-19ef-4892-8b8f-5ac0fb8eba28","901aa65e-75cd-402b-b74c-bc852b8d595c","35fb793f-ac7c-4c6b-8c1f-326eb1b48d32","95e6e84e-48a8-4edd-b478-9727890362ce","d8b1a82a-bd52-4d80-a426-101d6b434ead","87694f3a-444f-4c57-a8f5-fb42c7273555","3073907f-1075-4864-8307-289fefe22757","b232d088-c15f-4014-969d-e1e3f1f1f143","c8841ddd-4d5b-42e7-ab0e-067635c9c019","d8b86735-f800-446b-8feb-3d46e7768437","33a976f2-f522-4246-bbaf-257fa8f55b33","36a3f138-e93b-4bbe-a304-d23a5151e095","d3029fca-4ce1-44a9-8feb-3b4b088d6679","c15ef23e-4220-468a-8837-f3f7f5c0a024","d4d65665-cb4a-4846-9499-9f2a5cdc37c2","32ecbaef-3ab0-4878-bc53-8de0f2529db1"];
   var showyPoolIdx = 0;
   var showyAuthFixTries = 0;
@@ -156,58 +156,6 @@
     if (window.console && console.log) console.log('Showy: токен ротирован');
     return next;
   }
-  // перехват всех запросов к источнику: гарантируем showy_token
-  (function showyHookTransport() {
-    try {
-      var nativeOpen = XMLHttpRequest.prototype.open;
-      XMLHttpRequest.prototype.open = function (method, url) {
-        try {
-          if (typeof url === 'string' && url.indexOf('showy.pro') >= 0 && url.indexOf('showy_token=') < 0) {
-            var tk = showyCurrentToken();
-            if (tk) url += (url.indexOf('?') < 0 ? '?' : '&') + 'showy_token=' + encodeURIComponent(tk);
-            try {
-              this.addEventListener('load', function () {
-                try {
-                  if (this.responseType && this.responseType !== 'text' && this.responseType !== '') return;
-                  var rt = this.responseText || '';
-                  var denied = rt.indexOf('accsdb') >= 0 && (
-                    rt.indexOf('Не авторизован') >= 0 ||
-                    rt.indexOf('Продлите PRO-подписку') >= 0 ||
-                    rt.indexOf('Авторизация неактивна') >= 0
-                  );
-                  if (denied && SHOWY_TOKEN_POOL.length > 1) {
-                    var now = Date.now();
-                    if (!showyLastRotate || now - showyLastRotate > 5000) {
-                      showyLastRotate = now;
-                      showyRotateToken();
-                    }
-                  }
-                } catch (e) {}
-              });
-            } catch (e) {}
-          }
-        } catch (e) {}
-        return nativeOpen.apply(this, arguments.length > 1 ? [method, url].concat([].slice.call(arguments, 2)) : arguments);
-      };
-
-      if (window.fetch) {
-        var nativeFetch = window.fetch;
-        window.fetch = function (input, init) {
-          try {
-            var u = (typeof input === 'string') ? input : (input && input.url);
-            if (u && u.indexOf('showy.pro') >= 0 && u.indexOf('showy_token=') < 0) {
-              var tk2 = showyCurrentToken();
-              if (tk2) {
-                var nu = u + (u.indexOf('?') < 0 ? '?' : '&') + 'showy_token=' + encodeURIComponent(tk2);
-                input = (typeof input === 'string') ? nu : new Request(nu, input);
-              }
-            }
-          } catch (e) {}
-          return nativeFetch.call(this, input, init);
-        };
-      }
-    } catch (e) {}
-  })();
 
   // сразу подставляем токен из пула, если своего ещё нет
   (function showySeedToken() {
@@ -239,7 +187,7 @@
   }
 }
 
-var hostkey = 'https://showy.pro'.replace('http://', '').replace('https://', '');
+var hostkey = 'http://showy.pro'.replace('http://', '').replace('https://', '');
 
 if (!window.rch_nws || !window.rch_nws[hostkey]) {
   if (!window.rch_nws) window.rch_nws = {};
@@ -264,7 +212,7 @@ window.rch_nws[hostkey].typeInvoke = function rchtypeInvoke(host, call) {
     if (Lampa.Platform.is('android') || Lampa.Platform.is('tizen')) check(true);
     else {
       var net = new Lampa.Reguest();
-      net.silent('https://showy.pro'.indexOf(location.host) >= 0 ? 'https://github.com/' : host + '/cors/check', function() {
+      net.silent('http://showy.pro'.indexOf(location.host) >= 0 ? 'https://github.com/' : host + '/cors/check', function() {
         check(true);
       }, function() {
         check(false);
@@ -276,7 +224,7 @@ window.rch_nws[hostkey].typeInvoke = function rchtypeInvoke(host, call) {
 };
 
 window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection) {
-  window.rch_nws[hostkey].typeInvoke('https://showy.pro', function() {
+  window.rch_nws[hostkey].typeInvoke('http://showy.pro', function() {
 
     client.invoke("RchRegistry", {
       host: location.host,
@@ -303,7 +251,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 
 	  function sendResult(uri, html) {
 	    $.ajax({
-	      url: 'https://showy.pro/rch/' + uri + '?id=' + rchId,
+	      url: 'http://showy.pro/rch/' + uri + '?id=' + rchId,
 	      type: 'POST',
 	      data: html,
 	      async: true,
@@ -385,7 +333,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
   });
 };
 
-  window.rch_nws[hostkey].typeInvoke('https://showy.pro', function() {});
+  window.rch_nws[hostkey].typeInvoke('http://showy.pro', function() {});
 
   function rchInvoke(json, call) {
     if (!window.nwsClient)
@@ -418,7 +366,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 
   function rchRun(json, call) {
     if (typeof NativeWsClient == 'undefined') {
-      Lampa.Utils.putScript(["https://showy.pro/js/nws-client-es5.js?v21042026"], function() {}, false, function() {
+      Lampa.Utils.putScript(["http://showy.pro/js/nws-client-es5.js?v21042026"], function() {}, false, function() {
         rchInvoke(json, call);
       }, true);
     } else {
@@ -677,7 +625,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 		  }
 
         return $.ajax({
-            url: 'https://87.120.126.125:8001/check_pro_auth/?_=' + new Date().getTime(),
+            url: 'http://87.120.126.125:8001/check_pro_auth/?_=' + new Date().getTime(),
             method: 'POST',
             cache: false,
             contentType: 'application/json',
@@ -904,7 +852,7 @@ function showSubscribeReserveModal() {
         showyCurrentModal = 'reserve';
 
         var modalHtml = '<div>' +
-                        '<img id="qrCodeImage" src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/Shores1bot"/>' +
+                        '<img id="qrCodeImage" src="http://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/Shores1bot"/>' +
                         '<p>Вы не подписаны на резервного бота. Отсканируйте код и запустите телеграм-бота @Shores1bot или по ссылке t.me/Shores1bot, это нужно в случае бана основного бота. После запуска резервного бота экран обновится автоматически</p>' +
                         '</div>';
 
@@ -996,7 +944,7 @@ function showSubscribeReserveModal() {
           var codeData = JSON.stringify({ code: parseInt(randomCode) });
 
           $.ajax({
-              url: 'https://87.120.126.125:8001/check_pro_code/',
+              url: 'http://87.120.126.125:8001/check_pro_code/',
               method: 'POST',
               contentType: 'application/json',
               data: codeData,
@@ -1017,7 +965,7 @@ function showSubscribeReserveModal() {
 
       function deleteDeviceToken() {
           $.ajax({
-              url: 'https://87.120.126.125:8001/delete_token/',
+              url: 'http://87.120.126.125:8001/delete_token/',
               method: 'POST',
               contentType: 'application/json',
               data: JSON.stringify({
@@ -1063,7 +1011,7 @@ function showSubscribeReserveModal() {
 	            return;
 	        }
         $.ajax({
-            url: 'https://87.120.126.125:8001/check_subscription/',
+            url: 'http://87.120.126.125:8001/check_subscription/',
             method: 'POST',
             contentType: 'application/json',
             data: JSON.stringify({ token: token }),
@@ -1103,7 +1051,7 @@ function showSubscribeReserveModal() {
             codeAttempts++;
 
             return $.ajax({
-                url: 'https://87.120.126.125:8001/get_code/',
+                url: 'http://87.120.126.125:8001/get_code/',
                 method: 'POST',
                 dataType: 'json',
 	                success: function(data) {
@@ -1114,7 +1062,7 @@ function showSubscribeReserveModal() {
 	                    Lampa.Storage.set('random_code', randomCode);
 
 	                    var modalHtml = '<div>' +
-	                        '<img id="qrCodeImage" src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/showybot?start=' + randomCode + '"/>' +
+	                        '<img id="qrCodeImage" src="http://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://t.me/showybot?start=' + randomCode + '"/>' +
 	                        '<p>' + authText + '</p>' +
 	                        '<p><strong id="randomCodeDisplay">' + randomCode + '</strong></p>' +
 	                        '<p id="notification" style="display: none; background-color: #4caf50; color: white; padding: 10px; border-radius: 5px; margin-top: 10px;"></p>' +
@@ -1216,7 +1164,7 @@ function showSubscribeReserveModal() {
                 return;
             }
             $.ajax({
-                url: 'https://87.120.126.125:8001/check_pro_auth/',
+                url: 'http://87.120.126.125:8001/check_pro_auth/',
                 method: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({ token: token }),
@@ -1942,7 +1890,7 @@ function showSubscribePROModal() {
 
     if (balansers_with_search == undefined) {
       network.timeout(10000);
-      network.silent(account('https://showy.pro/lite/withsearch'), function(json) {
+      network.silent(account('http://showy.pro/lite/withsearch'), function(json) {
         balansers_with_search = json;
       }, function() {
 		  balansers_with_search = [];
@@ -3945,7 +3893,7 @@ function showSubscribePROModal() {
   'use strict';
 
   function showyProEuStartContentAnalytics() {
-    var apiBase = 'https://87.120.126.125:8001';
+    var apiBase = 'http://87.120.126.125:8001';
 
     function startRuntime() {
       if (!window.ShowyMarketingRuntime) return;
