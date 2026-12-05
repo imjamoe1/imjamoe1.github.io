@@ -1294,16 +1294,16 @@
                     .new-interface .full-start__background-wrapper {
                         position: absolute;
                         top: 0;
-                        left: -2em;
+                        left: 0;
                         height: 100%;
-                        width: 120%;
+                        width: 100%;
                         z-index: -1;
                         pointer-events: none;
                     }
                     .new-interface .full-start__background {
                         position: absolute;
                         height: calc(100% + 4em);
-                        width: 110%;
+                        width: 100%;
                         top: -4em;
                         left: 0;
                         opacity: 0;
