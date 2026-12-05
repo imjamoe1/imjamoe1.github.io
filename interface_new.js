@@ -1296,7 +1296,7 @@
                         top: 0;
                         left: -2em;
                         height: 100%;
-                        width: 100%;
+                        width: 120%;
                         z-index: -1;
                         pointer-events: none;
                     }
