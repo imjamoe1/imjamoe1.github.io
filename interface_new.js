@@ -1303,9 +1303,9 @@
                     .new-interface .full-start__background {
                         position: absolute;
                         height: calc(100% + 4em);
-                        width: 100%;
+                        width: 110%;
                         top: -4em;
-                        left: 2em;
+                        left: 0;
                         opacity: 0;
                         object-fit: cover;
                         transition: opacity 0.8s cubic-bezier(0.4, 0, 0.2, 1);
