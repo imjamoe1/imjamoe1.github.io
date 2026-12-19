@@ -1,7 +1,16 @@
 (function() {
+var skazProto = (function () {
+  try {
+    return (window.location && window.location.protocol === 'https:') ? 'https://' : 'http://';
+  } catch (e) {
+    return 'http://';
+  }
+})();
+var skazSecure = skazProto === 'https://';
 var cf = Lampa.Storage.get('skazonline_servers');
-if (cf==true) {
+if (cf==true || skazSecure) {
 	var vybor = [
+'http://online2.skaz.tv/',
 'http://onlinecf3.skaz.tv/',
 'http://onlinecf4.skaz.tv/',
 'http://onlinecf5.skaz.tv/',
@@ -9,6 +18,7 @@ if (cf==true) {
 ]; var dd = "cf";}
 else {
 var vybor = [
+'http://online2.skaz.tv/',
 'http://online3.skaz.tv/',
 'http://online4.skaz.tv/',
 'http://online5.skaz.tv/',
@@ -16,8 +26,13 @@ var vybor = [
 ];
 var dd = '';
 }
+if (skazSecure) {
+  vybor = vybor.filter(function (u) { return u.indexOf('//online2.') === -1; });
+}
+vybor = vybor.map(function (u) { return u.replace(/^http:\/\//i, skazProto); });
 var randomIndex = Math.floor(Math.random() * vybor.length);
 var randomUrl = vybor[randomIndex];
+var skazHost = 'skaz.tv';
 
   var Defined = {
     api: 'lampac',
@@ -25,14 +40,108 @@ var randomUrl = vybor[randomIndex];
     apn: ''
   };
 
+  var serverPool = vybor.slice();
+
+  function serverBase(url) {
+    var found = String(url === undefined || url === null ? '' : url).match(/^https?:\/\/[^\/]+\//);
+    return found ? found[0] : '';
+  }
+
+  function nextServerUrl(url) {
+    var base = serverBase(url);
+    if (!base || serverPool.length < 2) return '';
+    var index = serverPool.indexOf(base);
+    var next = index === -1 ? serverPool[0] : serverPool[(index + 1) % serverPool.length];
+    if (!next || next === base) return '';
+    return next + String(url).slice(base.length);
+  }
+
+  var pingReady;
+  (function () {
+    var timeoutMs = 2500;
+    var results = [], pending = vybor.length, finished = false;
+    var resolveReady;
+    pingReady = new Promise(function (r) { resolveReady = r; });
+    function apply() {
+      if (finished) return;
+      finished = true;
+      var ok = [];
+      for (var i = 0; i < results.length; i++) { if (results[i].ok) ok.push(results[i]); }
+      if (ok.length) {
+        ok.sort(function (a, b) { return a.ms - b.ms; });
+        serverPool = [];
+        for (var p = 0; p < ok.length; p++) serverPool.push(ok[p].url);
+        var fastest = ok[0].ms;
+        var pool = [];
+        for (var j = 0; j < ok.length; j++) { if (ok[j].ms <= fastest * 1.6 + 150) pool.push(ok[j]); }
+        var pick = pool[Math.floor(Math.random() * pool.length)];
+        Defined.localhost = pick.url;
+        randomUrl = pick.url;
+      }
+      resolveReady();
+    }
+    function ping(u) {
+      var start = Date.now(), done = false, img = new Image();
+      var t = setTimeout(function () {
+        if (done) return;
+        done = true;
+        results.push({ url: u, ok: false, ms: 1e9 });
+        if (--pending === 0) apply();
+      }, timeoutMs);
+      img.onload = img.onerror = function () {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        results.push({ url: u, ms: Date.now() - start, ok: true });
+        if (--pending === 0) apply();
+      };
+      img.src = u + 'version?_=' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+    }
+    for (var i = 0; i < vybor.length; i++) ping(vybor[i]);
+    setTimeout(apply, timeoutMs + 400);
+    setTimeout(resolveReady, 1500);
+  })();
+
   var balansers_with_search;
-  
+
   var unic_id = Lampa.Storage.get('lampac_unic_id', '');
   if (!unic_id) {
     unic_id = Lampa.Utils.uid(8).toLowerCase();
     Lampa.Storage.set('lampac_unic_id', unic_id);
   }
-  
+
+  function arrFind(a, f) {
+    if (!a) return undefined;
+    for (var i = 0; i < a.length; i++) { if (f(a[i], i, a)) return a[i]; }
+    return undefined;
+  }
+  var online_results_cache = {};
+  var ONLINE_CACHE_TTL = 5 * 60 * 1000;
+  var _pm_a = 'con', _pm_b = 'tinue', _pm_c = '_play';
+
+  function _markMedia(el, isSeries) {
+    if (!el) return;
+    el.isonline = true;
+    if (isSeries) {
+      el.iptv = true;
+    } else {
+      el.iptv = false;
+    }
+  }
+
+  var _seriesRewindFix = false;
+  function _installSeriesRewindFix() {
+    if (!window.Lampa || !Lampa.Player || !Lampa.Player.listener || _seriesRewindFix) return;
+    _seriesRewindFix = true;
+    Lampa.Player.listener.follow('start', function(data) {
+      try {
+        if (data && data.isonline && data.iptv) {
+          data.iptv = false;
+        }
+      } catch (e) {}
+    });
+  }
+
     function getAndroidVersion() {
   if (Lampa.Platform.is('android')) {
     try {
@@ -71,7 +180,7 @@ window.rch_nws[hostkey].typeInvoke = function rchtypeInvoke(host, call) {
     if (Lampa.Platform.is('android') || Lampa.Platform.is('tizen')) check(true);
     else {
       var net = new Lampa.Reguest();
-      net.silent('http://online'+dd+'3.skaz.tv'.indexOf(location.host) >= 0 ? 'https://github.com/' : host + '/cors/check', function() {
+      net.silent('http://online'+dd+'3.skaz.tv'.indexOf(location.host) >= 0 ? 'https://github.com/' : host + (skazSecure ? '/version' : '/cors/check'), function() {
         check(true);
       }, function() {
         check(false);
@@ -83,7 +192,7 @@ window.rch_nws[hostkey].typeInvoke = function rchtypeInvoke(host, call) {
 };
 
 window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection) {
-  window.rch_nws[hostkey].typeInvoke('http://online'+dd+'3.skaz.tv', function() {
+  window.rch_nws[hostkey].typeInvoke(skazProto+'online'+dd+'3.skaz.tv', function() {
 
     client.invoke("RchRegistry", {
       version: 154,
@@ -110,10 +219,14 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 
     client.on("RchClient", function(rchId, url, data, headers, returnHeaders) {
       var network = new Lampa.Reguest();
-	  
+
+	  var rchOrigin = (client && client.url)
+	    ? client.url.replace(/^ws(s?):\/\/([^\/?#]+).*/, 'http$1://$2')
+	    : (Defined && Defined.localhost ? Defined.localhost.replace(/\/+$/, '') : '');
+
 	  function sendResult(uri, html) {
 	    $.ajax({
-	      url: 'http://online'+dd+'3.skaz.tv/rch/' + uri + '?id=' + rchId,
+	      url: rchOrigin + '/rch/' + uri + '?id=' + rchId,
 	      type: 'POST',
 	      data: html,
 	      async: true,
@@ -132,7 +245,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
           html = JSON.stringify(html);
         }
 
-        if (typeof CompressionStream !== 'undefined' && html && html.length > 1000) {
+        if (typeof CompressionStream !== 'undefined' && html && html.length > 2000) {
           var compressionStream = new CompressionStream('gzip');
           var encoder = new TextEncoder();
           var readable = new ReadableStream({
@@ -148,7 +261,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
               if (compressedArray.length > html.length) {
                 sendResult('result', html);
               } else {
-                sendResult('gzresult', compressedArray);
+                sendResult('gzresult', new Blob([compressedArray], { type: 'application/octet-stream' }));
               }
             })
             .catch(function() {
@@ -194,7 +307,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     });
   });
 };
-  window.rch_nws[hostkey].typeInvoke('http://online'+dd+'3.skaz.tv', function() {});
+  window.rch_nws[hostkey].typeInvoke(skazProto+'online'+dd+'3.skaz.tv', function() {});
 
   function rchInvoke(json, call) {
     if (window.nwsClient && window.nwsClient[hostkey] && window.nwsClient[hostkey]._shouldReconnect){
@@ -217,7 +330,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 
   function rchRun(json, call) {
     if (typeof NativeWsClient == 'undefined') {
-      Lampa.Utils.putScript(["http://online"+dd+"3.skaz.tv/js/nws-client-es5.js?v18112025"], function() {}, false, function() {
+      Lampa.Utils.putScript([skazProto+"online"+dd+"3.skaz.tv/js/nws-client-es5.js?v18112025"], function() {}, false, function() {
         rchInvoke(json, call);
       }, true);
     } else {
@@ -225,8 +338,64 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     }
   }
 
+  function keepServer(url) {
+    var link = String(url === undefined || url === null ? '' : url);
+    if (cf !== true) return link;
+    var mine = serverBase(Defined.localhost);
+    var base = serverBase(link);
+    if (!mine || !base || base === mine) return link;
+    if (!/^https?:\/\/[a-z0-9-]+\.skaz\.tv\//i.test(base)) return link;
+    return mine + link.slice(base.length);
+  }
+
+  function relayLink(str) {
+    if (typeof str != 'string' || str.indexOf('{"fv":') !== 0) return '';
+    try {
+      return atob(JSON.parse(str).fv.split('').reverse().join(''));
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function relayHtml(json, title) {
+    var streams = json && json.streams;
+    if (!streams || !streams.length) return '';
+    var esc = function(t) {
+      return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    };
+    var html = '';
+    streams.forEach(function(st) {
+      if (!st || !st.url) return;
+      var voice = st.voice || 'По умолчанию';
+      var quality = {};
+      quality[st.quality || 'auto'] = st.url;
+      var data = {
+        method: 'play',
+        url: st.url,
+        title: title || '',
+        translate: voice,
+        voice_name: voice,
+        maxquality: st.quality || '',
+        quality: quality
+      };
+      html += '<div class="videos__item videos__movie selector" data-json=\'' +
+        JSON.stringify(data).replace(/'/g, '\\u0027').replace(/&/g, '\\u0026') + '\'>' + esc(voice) + '</div>';
+    });
+    return html ? '<div class="videos__line">' + html + '</div>' : '';
+  }
+
+  function relay(net, str, title, call) {
+    var link = relayLink(str);
+    if (!link) return call(str);
+    net.silent(link, function(json) {
+      call(relayHtml(json, title));
+    }, function() {
+      call('');
+    });
+  }
+
   function account(url) {
-    url = url + '';
+    url = keepServer(url + '');
     if (url.indexOf('account_email=') == -1) {
       var email = Lampa.Storage.get('account_email');
       if (email) url = Lampa.Utils.addUrlComponent(url, 'account_email=' + encodeURIComponent(email));
@@ -245,8 +414,1023 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     }
     return url;
   }
-  
+
+  var synced_balansers = {};
+
+  function syncBalanser(name) {
+    if (!name || synced_balansers[name]) return;
+    if (!Lampa.Manifest || Lampa.Manifest.app_digital < 177) return;
+    if (!Lampa.Storage.sync) return;
+    synced_balansers[name] = true;
+    Lampa.Storage.sync('online_choice_' + name, 'object_object');
+  }
+
   var Network = Lampa.Reguest;
+
+  var SkazUI = {};
+
+  SkazUI.enabled = function() {
+    return Lampa.Storage.get('skaz_ui_mode', 'modern') !== 'classic';
+  };
+
+  SkazUI.PROBE_TIMEOUT = 7000;
+  SkazUI.PROBE_PARALLEL = 2;
+  SkazUI.PROBE_LIMIT = 26;
+  SkazUI.PROBE_BUDGET = 45000;
+  SkazUI.PROBE_TTL_OK = 21600000;
+  SkazUI.PROBE_TTL_EMPTY = 1800000;
+  SkazUI.PROBE_DELAY = 1500;
+  SkazUI.JUMP_FROM = 20;
+  SkazUI.SOURCES_TTL = 3600000;
+  SkazUI.SOURCES_DELAY = 1200;
+
+  SkazUI.pageSize = function(total) {
+    return total > 200 ? 50 : total > 80 ? 20 : 10;
+  };
+
+  SkazUI.episodeNumber = function(value) {
+    var num = parseInt(value, 10);
+    if (!num && num !== 0) return String(value === undefined || value === null ? '' : value);
+    return num < 10 ? '0' + num : String(num);
+  };
+
+  SkazUI.pages = function(total) {
+    var size = SkazUI.pageSize(total);
+    var out = [];
+    for (var start = 0; start < total; start += size) {
+      out.push({
+        start: start,
+        end: Math.min(start + size, total) - 1
+      });
+    }
+    if (out.length > 1) {
+      var tail = out[out.length - 1];
+      if (tail.end - tail.start + 1 <= size / 2) {
+        out[out.length - 2].end = tail.end;
+        out.pop();
+      }
+    }
+    return out;
+  };
+
+  SkazUI.pageAt = function(pages, index) {
+    for (var i = 0; i < pages.length; i++) {
+      if (index >= pages[i].start && index <= pages[i].end) return pages[i];
+    }
+    return pages[0] || {
+      start: 0,
+      end: -1
+    };
+  };
+  SkazUI.REQUEST_TIMEOUT = 20000;
+  SkazUI.WATCHDOG = 24;
+  SkazUI.WATCHDOG_FIRST = 40;
+
+  SkazUI.esc = function(str) {
+    return (str === undefined || str === null ? '' : String(str))
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  };
+
+  SkazUI.shortQuality = function(text) {
+    if (!text) return '';
+    text = String(text);
+    var match = text.match(/(2160|1440|1080|720|576|480|360)\s*p?/i);
+    if (match) {
+      var value = parseInt(match[1]);
+      if (value >= 2160) return '4K';
+      if (value >= 1080) return 'FHD';
+      if (value >= 720) return 'HD';
+      return 'SD';
+    }
+    if (/4k|uhd/i.test(text)) return '4K';
+    if (/fhd/i.test(text)) return 'FHD';
+    if (/\bhd\b/i.test(text)) return 'HD';
+    return '';
+  };
+
+  SkazUI.VOICE_KINDS = [{
+    key: 'dub',
+    title: 'skaz_voice_dub',
+    re: /дубляж|дублирован|\bdub\b|\bdubbing\b/i
+  }, {
+    key: 'mvo',
+    title: 'skaz_voice_mvo',
+    re: /многоголос|\bmvo\b|\bpmvo\b/i
+  }, {
+    key: 'dvo',
+    title: 'skaz_voice_dvo',
+    re: /двухголос|\bdvo\b/i
+  }, {
+    key: 'avo',
+    title: 'skaz_voice_avo',
+    re: /авторск|одноголос|\bavo\b|\bvo\b/i
+  }, {
+    key: 'orig',
+    title: 'skaz_voice_orig',
+    re: /оригинал|original|\beng\b|\bua\b|\bukr\b/i
+  }, {
+    key: 'sub',
+    title: 'skaz_voice_sub',
+    re: /субтитр|sub(title)?s?\b/i
+  }];
+
+  SkazUI.VOICE_STUDIOS = [{
+    key: 'mvo',
+    re: /lostfilm|лостфильм|tvshows|dniprofilm|невафильм|newstudio|newcomers|baibako|байбако|alexfilm|jaskier|coldfilm|колдфильм|hdrezka|rezkastudio|red head sound|sunshine|amedia|zakadry|закадры|linefilm|le-production|1win|kerob|profix|selena|октопус/i
+  }, {
+    key: 'dvo',
+    re: /кубик в кубе|kubik|viruseproject|вирус|green ?tea|paradox/i
+  }, {
+    key: 'avo',
+    re: /яроцк|гаврилов|володарск|сербин|горчаков|михал[её]в|живов|пучков|гоблин|кураж|дольск|есарев|карповск|визгунов/i
+  }];
+
+  SkazUI.voiceKind = function(title) {
+    var text = String(title || '');
+    var i;
+    for (i = 0; i < SkazUI.VOICE_KINDS.length; i++) {
+      if (SkazUI.VOICE_KINDS[i].re.test(text)) return SkazUI.VOICE_KINDS[i].key;
+    }
+    for (i = 0; i < SkazUI.VOICE_STUDIOS.length; i++) {
+      if (SkazUI.VOICE_STUDIOS[i].re.test(text)) return SkazUI.VOICE_STUDIOS[i].key;
+    }
+    return 'other';
+  };
+
+  SkazUI.logo_cache = {};
+
+  SkazUI.logoUrl = function(path) {
+    if (!path) return '';
+    return Lampa.TMDB.image('/t/p/w500' + String(path).replace('.svg', '.png'));
+  };
+
+  SkazUI.logoFind = function(movie, call) {
+    if (!movie || !movie.id || !Lampa.TMDB || !Lampa.TMDB.api) return call('');
+    var key = movie.id + ':' + (movie.name ? 'tv' : 'movie');
+    if (SkazUI.logo_cache[key] !== undefined) return call(SkazUI.logo_cache[key]);
+    var type = movie.name ? 'tv' : 'movie';
+    var lang = Lampa.Storage.get('language', 'ru');
+    var net = new Lampa.Reguest();
+    var done = function(path) {
+      SkazUI.logo_cache[key] = path || '';
+      net.clear();
+      call(SkazUI.logo_cache[key]);
+    };
+    var take = function(json) {
+      if (!json || !json.logos || !json.logos.length) return null;
+      return json.logos[0].file_path || null;
+    };
+    var ask = function(url, next) {
+      net.timeout(8000);
+      net.silent(url, function(json) {
+        var path = take(json);
+        if (path) return done(path);
+        if (next) return next();
+        done('');
+      }, function() {
+        if (next) return next();
+        done('');
+      });
+    };
+    var base = Lampa.TMDB.api(type + '/' + movie.id + '/images?api_key=' + Lampa.TMDB.key());
+    ask(base + '&language=' + lang, function() {
+      ask(base, null);
+    });
+  };
+
+  SkazUI.VOICE_ABBR = {
+    MVO: 'mvo',
+    PMVO: 'mvo',
+    DVO: 'dvo',
+    AVO: 'avo',
+    VO: 'avo',
+    DUB: 'dub',
+    DUBBING: 'dub',
+    SUB: 'sub',
+    SUBS: 'sub',
+    ORIG: 'orig',
+    ORIGINAL: 'orig'
+  };
+
+  SkazUI.cleanName = function(text) {
+    return String(text === undefined || text === null ? '' : text)
+      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')
+      .replace(/[\u200D\uFE0E\uFE0F\u20E3\u2190-\u21FF\u2300-\u23FF\u2460-\u24FF\u25A0-\u27BF\u2B00-\u2BFF\u3030\u303D]/g, '')
+      .replace(/[\uD800-\uDFFF]/g, '')
+      .replace(/^[\s\-\u2013\u2014\u00B7,;:|/]+/, '')
+      .replace(/[\s\-\u2013\u2014\u00B7,;:|]+$/, '')
+      .replace(/\s{2,}/g, ' ');
+  };
+
+  SkazUI.voiceReadable = function(name) {
+    var clean = SkazUI.cleanName(name);
+    var key = SkazUI.VOICE_ABBR[clean.toUpperCase()];
+    if (!key) return clean;
+    return SkazUI.voiceKindTitle(key);
+  };
+
+  SkazUI.TECH_WORD = /^(?:dolby\s*vision|dolbyvision|dovi|hdr10\+|hdr10|hdr|hlg|sdr|4k|uhd|fhd|hd|sd|(?:2160|1440|1080|720|576|480|360)\s*[a-z\u0430-\u044f]?|(?:dolby\s*)?atmos|dts-?hd(?:\s*ma)?|dts-?x|dts)$/i;
+
+  SkazUI.rangeKind = function(text) {
+    var whole = String(text || '');
+    if (/(^|[^a-z])(dolby\s*vision|dolbyvision|dovi)([^a-z]|$)/i.test(whole)) return 'dv';
+    if (/(^|[^a-z0-9])(hdr10\+|hdr10|hdr|hlg)([^a-z0-9]|$)/i.test(whole)) return 'hdr';
+    return '';
+  };
+
+  SkazUI.audioKind = function(text) {
+    var whole = String(text || '');
+    if (/(^|[^a-z])atmos([^a-z]|$)/i.test(whole)) return 'atmos';
+    if (/(^|[^a-z])dts(-?(hd|x))?([^a-z]|$)/i.test(whole)) return 'dts';
+    return '';
+  };
+
+  SkazUI.techStrip = function(text) {
+    var whole = String(text || '').replace(/^\s+|\s+$/g, '');
+    if (!whole) return '';
+    if (SkazUI.TECH_WORD.test(whole)) return '';
+    var sep = '';
+    if (whole.indexOf('/') !== -1) sep = '/';
+    else if (whole.indexOf('\u2014') !== -1) sep = '\u2014';
+    else if (whole.indexOf('\u2013') !== -1) sep = '\u2013';
+    else if (whole.indexOf('|') !== -1) sep = '|';
+    if (!sep) return whole;
+    var kept = [];
+    whole.split(sep).forEach(function(part) {
+      var one = part.replace(/^\s+|\s+$/g, '');
+      if (!one || SkazUI.TECH_WORD.test(one)) return;
+      if (sep === '/' && /^\d+$/.test(one)) return;
+      kept.push(one);
+    });
+    if (!kept.length) return '';
+    return kept.join(sep === '/' ? ' / ' : ' ' + sep + ' ');
+  };
+
+  SkazUI.titleParts = function(text) {
+    var whole = String(text || '');
+    var found = whole.match(/^([^\[]*)\[([^\]]+)\]\s*$/);
+    if (!found) return null;
+    var name = found[1].replace(/^\s+|\s+$/g, '');
+    if (!name) return null;
+    var parts = [];
+    found[2].split(',').forEach(function(part) {
+      var one = part.replace(/^\s+|\s+$/g, '');
+      if (one) parts.push(one);
+    });
+    if (!parts.length) return null;
+    return {
+      name: name,
+      parts: parts
+    };
+  };
+
+  SkazUI.voiceKindTitle = function(key) {
+    for (var i = 0; i < SkazUI.VOICE_KINDS.length; i++) {
+      if (SkazUI.VOICE_KINDS[i].key == key) return Lampa.Lang.translate(SkazUI.VOICE_KINDS[i].title);
+    }
+    return Lampa.Lang.translate('skaz_voice_other');
+  };
+
+  SkazUI.voiceGroups = function(list) {
+    var order = [];
+    var map = {};
+    (list || []).forEach(function(entry, index) {
+      var key = SkazUI.voiceKind(entry.title);
+      if (!map[key]) {
+        map[key] = {
+          key: key,
+          title: SkazUI.voiceKindTitle(key),
+          items: []
+        };
+        order.push(key);
+      }
+      map[key].items.push({
+        index: index,
+        title: entry.title,
+        url: entry.url
+      });
+    });
+
+    var rank = function(key) {
+      for (var i = 0; i < SkazUI.VOICE_KINDS.length; i++) {
+        if (SkazUI.VOICE_KINDS[i].key == key) return i;
+      }
+      return 90;
+    };
+    order.sort(function(a, b) {
+      return rank(a) - rank(b);
+    });
+    return order.map(function(key) {
+      return map[key];
+    });
+  };
+
+  SkazUI.splitSourceName = function(name) {
+    name = String(name || '');
+    var badge = '';
+    var match = name.match(/\s*[-~–]\s*(2160p?|1440p?|1080p?|720p?|480p?|4k|uhd|fhd|hd)\b[^,]*$/i);
+    if (match) {
+      badge = SkazUI.shortQuality(match[1]);
+      if (badge) name = name.slice(0, match.index);
+    }
+    return {
+      name: name.replace(/\s+$/, ''),
+      badge: badge
+    };
+  };
+
+  SkazUI.isSeasonLabel = function(text) {
+    text = String(text || '').trim();
+    return /^\d+\s*(-?[йя])?\s*(сезон|season)$/i.test(text) || /^(сезон|season)\s*\d+$/i.test(text);
+  };
+
+  SkazUI.MOVIE_ONLY = ['xvideocdnultra', 'xvideocdn60fps'];
+
+  SkazUI.isMovieOnlySource = function(key, title) {
+    if (SkazUI.MOVIE_ONLY.indexOf(String(key || '').toLowerCase()) !== -1) return true;
+    return /^xvideocdn/i.test(key || '') && /ultra|60\s*\/?\s*120|60fps/i.test(title || '');
+  };
+
+  SkazUI.payLink = function(answer) {
+    if (!answer) return '';
+    var fields = ['url', 'link', 'pay', 'pay_url', 'payurl', 'buy', 'account'];
+    for (var i = 0; i < fields.length; i++) {
+      var value = answer[fields[i]];
+      if (typeof value === 'string' && /^https?:\/\//i.test(value)) return value;
+    }
+    var text = String(answer.msg || answer.message || answer.text || '');
+    var match = text.match(/https?:\/\/[^\s"'<>)]+/i);
+    return match ? match[0] : '';
+  };
+
+  SkazUI.denialActions = function(needLogin) {
+    if (needLogin) return [{
+      title: Lampa.Lang.translate('skaz_login_lampa'),
+      icon: SkazUI.icon.user,
+      handler: function() {
+        try { Lampa.Controller.toggle('settings'); } catch (e) {}
+        try { Lampa.Settings.create('account'); } catch (e) {}
+      }
+    }];
+    return [{
+      title: 'Активировать по QR',
+      icon: SkazUI.icon.check,
+      handler: function() { SkazUI.activate(); }
+    }];
+  };
+
+  SkazUI.loggedIn = function() {
+    try { return !!(Lampa.Storage.get('account_email', '') || ''); } catch (e) { return false; }
+  };
+
+  SkazUI.serverDenial = function(answer) {
+    if (!answer || typeof answer !== 'object') return null;
+    var denied = !!(answer.accsdb || answer.blocked || answer.error ||
+      (typeof answer.code === 'number' && answer.code >= 300));
+    if (!denied) return null;
+    var text = String(answer.msg || answer.message || answer.text || '');
+
+    var own_image = /<img|qr-code|qrcode/i.test(text);
+    return {
+      msg: text || Lampa.Lang.translate('skaz_no_access_text'),
+      link: own_image ? '' : SkazUI.payLink(answer)
+    };
+  };
+
+  SkazUI.maybeActivate = function(er, denial) {
+    if (!denial) return;
+    var e2 = er || {};
+    var txt = String((denial && denial.msg) || '');
+    if (!(e2.qr || e2.activate || e2.code === 301 || /не\s*подтвержд|Активировать по QR/i.test(txt))) return;
+    var now = Date.now();
+    if (SkazUI.qrAt && now - SkazUI.qrAt < 8000) return;
+    SkazUI.qrAt = now;
+    setTimeout(function() { try { SkazUI.activate(); } catch (e) {} }, 0);
+  };
+
+  SkazUI.networkFail = function(error) {
+    if (!error || typeof error !== 'object') return false;
+    if (error instanceof Error) return false;
+    if (SkazUI.serverDenial(error)) return false;
+    if (error.timeout) return true;
+    if (typeof error.status === 'number') return error.status === 0 || error.status >= 500;
+    return false;
+  };
+
+  SkazUI.holidayImage = function() {
+    var own = String(Lampa.Storage.get('skaz_holiday_url', '') || '');
+    if (own) return own;
+    if (!skazHost) return '';
+
+    var secure = typeof location !== 'undefined' && String(location.protocol) === 'https:';
+    return (secure ? 'https' : 'http') + '://' + skazHost + '/ms.png';
+  };
+
+  SkazUI.qrImage = function(link, size) {
+    size = size || 300;
+    return 'https://api.qrserver.com/v1/create-qr-code/?size=' + size + 'x' + size +
+      '&margin=10&data=' + encodeURIComponent(link);
+  };
+
+  SkazUI.deviceName = function() {
+    var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    var map = [['Tizen', 'Samsung'], ['Web0S', 'LG'], ['WebOS', 'LG'], ['webOS', 'LG'], ['SmartTV', 'SmartTV'], ['Android', 'Android'], ['iPhone', 'iPhone'], ['iPad', 'iPad'], ['Macintosh', 'Mac'], ['Windows', 'Windows']];
+    for (var i = 0; i < map.length; i++) { if (ua.indexOf(map[i][0]) !== -1) return map[i][1]; }
+    return 'Lampa';
+  };
+
+  SkazUI.activate = function(onBack, onApproved) {
+    var startUrl = 'https://skaz.tv/lampa/start.php';
+    var pollUrl = 'https://skaz.tv/lampa/poll.php';
+    var unic = Lampa.Storage.get('lampac_unic_id', '') || '';
+    if (!unic) { unic = Lampa.Utils.uid(8).toLowerCase(); Lampa.Storage.set('lampac_unic_id', unic); }
+    var token = '';
+    var timer = null;
+    var closed = false;
+    var backTo = '';
+    try { backTo = (Lampa.Controller.enabled() || {}).name || ''; } catch (e) {}
+    if (backTo === 'modal') backTo = '';
+    function restore() {
+      if (backTo) { try { Lampa.Controller.toggle(backTo); } catch (e) {} return; }
+      try { Lampa.Controller.toggle('content'); } catch (e) {}
+    }
+    var box = $('<div style="text-align:center;padding:0.5em 0 1em;min-height:270px;"></div>');
+    function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
+    function finish() { closed = true; clearTimer(); }
+    function renderLoading() {
+      box.html('<div style="font-size:1.1em;opacity:0.85;padding:2.5em 0;">Получаем код активации…</div>');
+    }
+    function renderMessage(text) {
+      box.html('<div style="font-size:1.1em;margin:2em 0;color:#f3d26b;line-height:1.4;">' + text + '</div>' +
+        '<div style="font-size:0.95em;opacity:0.6;">Нажмите «Назад», чтобы закрыть</div>');
+    }
+    function renderCode(data) {
+      var host = String(data.url || '').split('/')[2] || 'skaz.team';
+      var qr = SkazUI.qrImage(data.url, 240);
+      box.html('<div style="font-size:1.05em;margin-bottom:0.7em;opacity:0.85;line-height:1.4;">Отсканируйте QR камерой телефона и подтвердите вход<br>в личном кабинете или в Telegram-боте</div>' +
+        '<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-bottom:0.6em;">' +
+        '<img src="' + qr + '" width="240" height="240" style="display:block;width:240px;height:240px;" /></div>' +
+        '<div style="font-size:0.95em;opacity:0.6;margin-bottom:0.25em;">или откройте ' + host + '/lampa и введите код</div>' +
+        '<div style="font-size:1.7em;font-weight:700;letter-spacing:0.18em;">' + data.code + '</div>');
+    }
+    function renderApproved() {
+      box.html('<div style="font-size:3em;margin:0.5em 0;">✅</div><div style="font-size:1.15em;">Устройство активировано</div>');
+    }
+    function approvedDone(r) {
+      finish();
+      if (r && r.email) Lampa.Storage.set('account_email', r.email);
+      if (r && r.key) Lampa.Storage.set('skaz_account_key', r.key);
+      renderApproved();
+      try { Lampa.Noty.show('Устройство активировано'); } catch (e) {}
+      setTimeout(function () {
+        try { Lampa.Modal.close(); } catch (e) {}
+        if (onApproved) { onApproved(r); return; }
+        restore();
+        try { Lampa.Activity.replace(); } catch (e) {}
+      }, 1200);
+    }
+    function poll() {
+      if (closed) return;
+      $.ajax({
+        url: pollUrl + '?token=' + encodeURIComponent(token) + '&r=' + Date.now(),
+        type: 'GET', dataType: 'json', timeout: 9000,
+        success: function (r) {
+          if (closed) return;
+          if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = {}; } }
+          var st = r && r.state;
+          if (st === 'approved') { approvedDone(r); return; }
+          if (st === 'expired') { start(); return; }
+          if (st === 'no_sub') { finish(); renderMessage('Подписка закончилась. Продлите её и активируйте заново.'); return; }
+          timer = setTimeout(poll, 3000);
+        },
+        error: function () { if (closed) return; timer = setTimeout(poll, 3000); }
+      });
+    }
+    function start() {
+      clearTimer(); closed = false; token = '';
+      renderLoading();
+      $.ajax({
+        url: startUrl + '?unic=' + encodeURIComponent(unic) + '&name=' + encodeURIComponent(SkazUI.deviceName()) + '&r=' + Date.now(),
+        type: 'GET', dataType: 'json', timeout: 10000,
+        success: function (r) {
+          if (closed) return;
+          if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = {}; } }
+          if (!r || !r.ok) {
+            var err = r && r.error;
+            renderMessage(err === 'too_often' ? 'Слишком много попыток за час. Подождите немного и попробуйте снова.' :
+              err === 'bad_unic' ? 'Не удалось определить устройство.' :
+              'Сервер временно недоступен, попробуйте позже.');
+            return;
+          }
+          token = r.token;
+          renderCode(r);
+          timer = setTimeout(poll, 3000);
+        },
+        error: function () { if (closed) return; renderMessage('Нет связи с сервером. Попробуйте позже.'); }
+      });
+    }
+    Lampa.Modal.open({
+      title: 'Активация устройства',
+      html: box,
+      onBack: function () {
+        finish();
+        try { Lampa.Modal.close(); } catch (e) {}
+        if (onBack) onBack();
+        else restore();
+      }
+    });
+    start();
+  };
+
+  SkazUI.providerName = function(url) {
+    var path = String(url || '').split('?')[0].split('#')[0];
+    var parts = path.split('/');
+    var last = '';
+    while (parts.length && !last) last = parts.pop();
+    return last;
+  };
+
+  SkazUI.seasonNumber = function(title) {
+    var match = String(title || '').match(/\d+/);
+    return match ? parseInt(match[0]) : 0;
+  };
+
+  SkazUI.normName = function(text) {
+    text = String(text === undefined || text === null ? '' : text).toLowerCase();
+    text = text.replace(/\u0451/g, '\u0435').replace(/[^0-9a-z\u0430-\u044f]+/g, ' ');
+    return text.replace(/^\s+/, '').replace(/\s+$/, '');
+  };
+
+  SkazUI.nameParts = function(text) {
+    var raw = String(text || '').split(/\s*[\/|]\s*/);
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var norm = SkazUI.normName(raw[i]);
+      if (norm) out.push(norm);
+    }
+    return out;
+  };
+
+  SkazUI.yearOf = function(value) {
+    var match = String(value === undefined || value === null ? '' : value).match(/\d{4}/);
+    var year = match ? parseInt(match[0], 10) : 0;
+    return year > 1900 && year < 2200 ? year : 0;
+  };
+
+  SkazUI.dateFull = function(value) {
+    var text = String(Lampa.Utils.parseTime(value).full || '');
+    var lang = Lampa.Storage.field('language');
+    if (lang == 'ru' || lang == 'uk' || lang == 'be') text = text.toLowerCase();
+    var year = SkazUI.yearOf(value);
+    if (year && text.indexOf(String(year)) == -1) text += ' ' + year;
+    return text;
+  };
+
+  SkazUI.movieNames = function(movie) {
+    var fields = ['title', 'name', 'original_title', 'original_name'];
+    var out = [];
+    for (var i = 0; i < fields.length; i++) {
+      var parts = SkazUI.nameParts(movie && movie[fields[i]]);
+      for (var j = 0; j < parts.length; j++) {
+        if (out.indexOf(parts[j]) === -1) out.push(parts[j]);
+      }
+    }
+    return out;
+  };
+
+  SkazUI.matchScore = function(elem, movie) {
+    if (!elem || !movie) return 0;
+    var mine = SkazUI.movieNames(movie);
+    var theirs = SkazUI.nameParts(elem.title || elem.text || '');
+    var score = 0;
+    for (var i = 0; i < theirs.length; i++) {
+      for (var j = 0; j < mine.length; j++) {
+        var a = theirs[i];
+        var b = mine[j];
+        var hit = 0;
+        if (a === b) hit = 60;
+        else if (a.length > 3 && b.length > 3 && (a.indexOf(b) === 0 || b.indexOf(a) === 0)) hit = 34;
+        else if (a.length > 5 && b.length > 5 && (a.indexOf(b) !== -1 || b.indexOf(a) !== -1)) hit = 22;
+        if (hit > score) score = hit;
+      }
+    }
+    var my_year = SkazUI.yearOf(movie.release_date || movie.first_air_date || movie.year);
+    var their_year = SkazUI.yearOf(elem.year || elem.start_date);
+    if (my_year && their_year) {
+      var diff = Math.abs(my_year - their_year);
+
+      if (diff === 0) score += 34;
+      else if (diff === 1) score += 16;
+      else score -= 30;
+    }
+    return score;
+  };
+
+  SkazUI.rankSimilars = function(list, movie) {
+    var ranked = [];
+    for (var i = 0; i < (list || []).length; i++) {
+      ranked.push({
+        elem: list[i],
+        index: i,
+        score: SkazUI.matchScore(list[i], movie)
+      });
+    }
+    ranked.sort(function(a, b) {
+      return b.score - a.score || a.index - b.index;
+    });
+    var best = ranked[0];
+    var second = ranked[1];
+    var gap = best ? best.score - (second ? second.score : -100) : 0;
+    return {
+      list: ranked,
+      best: best || null,
+
+      likely: !!(best && best.score >= 45 && gap >= 10),
+
+      sure: !!(best && best.score >= 70 && gap >= 25)
+    };
+  };
+
+  SkazUI.SEEN_PERCENT = 90;
+
+  SkazUI.isSeen = function(element, viewed) {
+    if (!element) return false;
+    if (element.hash_behold && viewed && viewed.indexOf(element.hash_behold) !== -1) return true;
+    var line = element.timeline;
+    return !!(line && line.percent >= SkazUI.SEEN_PERCENT);
+  };
+
+  SkazUI.QUALITY_RANK = {
+    '4K': 4,
+    'FHD': 3,
+    'HD': 2,
+    'SD': 1
+  };
+
+  SkazUI.qualityRank = function(label) {
+    return SkazUI.QUALITY_RANK[label] || 0;
+  };
+
+  SkazUI.bestQualityFromText = function(text, loose) {
+    text = String(text === undefined || text === null ? '' : text);
+    var best = '';
+    var re = loose ? /(?:^|[^\d])(2160|1440|1080|720|576|480)\s*p?(?![\d])/gi :
+                     /(?:^|[^\d])(2160|1440|1080|720|576|480)\s*p(?![\d])/gi;
+    var found;
+    while ((found = re.exec(text))) {
+      var label = SkazUI.shortQuality(found[1] + 'p');
+      if (SkazUI.qualityRank(label) > SkazUI.qualityRank(best)) best = label;
+    }
+    if (/4k|uhd/i.test(text) && SkazUI.qualityRank('4K') > SkazUI.qualityRank(best)) best = '4K';
+    if (!best && /fhd/i.test(text)) best = 'FHD';
+    return best;
+  };
+
+  SkazUI.answerQuality = function(text) {
+    text = String(text || '');
+    var best = '';
+    var re = /"(?:quality|maxquality)"\s*:\s*("[^"]*"|\{[^}]*\})/g;
+    var found;
+    while ((found = re.exec(text))) {
+      var label = SkazUI.bestQualityFromText(found[1].replace(/"\s*:\s*"[^"]*"/g, '"'), true);
+      if (SkazUI.qualityRank(label) > SkazUI.qualityRank(best)) best = label;
+    }
+    if (!best) best = SkazUI.bestQualityFromText(text.replace(/https?:[^"'\s<]*/g, ''));
+    return best;
+  };
+
+  SkazUI.bestQuality = function(items) {
+    var best = '';
+    for (var i = 0; i < (items || []).length; i++) {
+      var item = items[i] || {};
+      var label = '';
+      var quality = item.quality || item.qualitys;
+      if (quality && typeof quality === 'object') label = Lampa.Arrays.getKeys(quality).join(' ');
+      else if (quality) label = String(quality);
+      var short = SkazUI.bestQualityFromText(label, true) ||
+                  SkazUI.bestQualityFromText(item.title || item.text || '', true);
+      if (SkazUI.qualityRank(short) > SkazUI.qualityRank(best)) best = short;
+    }
+    return best;
+  };
+
+  SkazUI.qualityMemory = function() {
+    return Lampa.Storage.cache('skaz_source_quality2', 500, {});
+  };
+
+  SkazUI.knownQuality = function(name) {
+    return SkazUI.qualityMemory()[name] || '';
+  };
+
+  SkazUI.rememberQuality = function(name, label) {
+    if (!name || !label) return;
+    var all = SkazUI.qualityMemory();
+    if (SkazUI.qualityRank(label) <= SkazUI.qualityRank(all[name])) return;
+    all[name] = label;
+    Lampa.Storage.set('skaz_source_quality2', all);
+  };
+
+  SkazUI.sourceBadge = function(name, parts) {
+    return SkazUI.knownQuality(name) || (parts ? parts.badge : '');
+  };
+
+  SkazUI.reachKey = function(movie) {
+    if (!movie) return '';
+    return Lampa.Utils.hash(movie.original_name || movie.original_title || movie.name || movie.title || '');
+  };
+
+  SkazUI.reachEntry = function(movie, season) {
+    var all = Lampa.Storage.cache('z01_reach', 2000, {});
+    var mine = all[SkazUI.reachKey(movie)] || {};
+    var value = mine[season || 1];
+    if (typeof value === 'number') return {
+      e: value,
+      l: value,
+      r: 2
+    };
+    if (value && typeof value === 'object') return {
+      e: parseInt(value.e, 10) || 0,
+      l: parseInt(value.l, 10) || 0,
+      r: parseInt(value.r, 10) || 0
+    };
+    return {
+      e: 0,
+      l: 0,
+      r: 0
+    };
+  };
+
+  SkazUI.reached = function(movie, season) {
+    return SkazUI.reachEntry(movie, season).e;
+  };
+
+  SkazUI.setReach = function(movie, season, episode) {
+    episode = parseInt(episode, 10) || 0;
+    var key = SkazUI.reachKey(movie);
+    if (!key) return;
+    var all = Lampa.Storage.cache('z01_reach', 2000, {});
+    var mine = all[key] || {};
+    mine[season || 1] = {
+      e: episode,
+      l: episode,
+      r: episode ? 2 : 0
+    };
+    all[key] = mine;
+    Lampa.Storage.set('z01_reach', all);
+  };
+
+  SkazUI.rememberReach = function(movie, season, episode) {
+    episode = parseInt(episode, 10) || 0;
+    var key = SkazUI.reachKey(movie);
+    if (!episode || !key) return;
+    var entry = SkazUI.reachEntry(movie, season);
+    if (episode === entry.l || episode === entry.l + 1) entry.r = (entry.r || 0) + 1;
+    else entry.r = 1;
+    entry.l = episode;
+    if (!entry.e || entry.r >= 2 || episode === entry.e + 1) entry.e = episode;
+    var all = Lampa.Storage.cache('z01_reach', 2000, {});
+    var mine = all[key] || {};
+    mine[season || 1] = {
+      e: entry.e,
+      l: entry.l,
+      r: entry.r
+    };
+    all[key] = mine;
+    Lampa.Storage.set('z01_reach', all);
+  };
+
+  SkazUI.icon = {
+    play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M4 12l5 5L20 6" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+    chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4" stroke-linecap="round"></path></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 11a8 8 0 10-2.3 5.7" stroke-linecap="round"></path><path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="4"></circle><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6" stroke-linecap="round"></path></svg>',
+    warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4l9 16H3z" stroke-linejoin="round"></path><path d="M12 10v4" stroke-linecap="round"></path><circle cx="12" cy="17" r="0.6" fill="currentColor"></circle></svg>'
+  };
+
+  SkazUI.css = [
+    '<style>',
+    '.skaz{padding:0 0 3em 0}',
+    '.skaz *{-webkit-box-sizing:border-box;box-sizing:border-box}',
+
+    '.skaz-hero{position:relative;overflow:hidden;-webkit-border-radius:1.2em;border-radius:1.2em;margin-bottom:1.7em;background:rgba(255,255,255,.06);min-height:13em}',
+    '.skaz-hero--compact{min-height:0;margin-bottom:1.3em}',
+    '.skaz-hero--compact .skaz-hero__body{padding:1.1em 1.4em;max-width:100%;min-height:5.2em;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;-ms-flex-direction:column;flex-direction:column;-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center}',
+    '.skaz-hero--compact .skaz-hero__actions{margin:0}',
+    '.skaz-hero--compact .skaz-btn--main{margin-bottom:0}',
+    '.skaz-hero--compact .skaz-hero__season{margin:.6em 0 0 .2em;font-size:.95em;opacity:.55}',
+    '.skaz-hero--compact .skaz-hero__progress{position:absolute;left:0;right:0;bottom:0;width:auto;height:.3em;margin:0;-webkit-border-radius:0;border-radius:0}',
+    '.skaz-hero--compact .skaz-hero__shade{background:-webkit-linear-gradient(left,rgba(10,11,17,.94) 0%,rgba(10,11,17,.8) 45%,rgba(10,11,17,.3) 100%);background:linear-gradient(90deg,rgba(10,11,17,.94) 0%,rgba(10,11,17,.8) 45%,rgba(10,11,17,.3) 100%)}',
+    '.skaz-hero--compact .skaz-hero__progress{margin-top:.8em}',
+    '.skaz-wide .explorer__left{display:none}',
+    '.skaz-wide .explorer__files{width:100%}',
+    '.skaz--wide .skaz-hero__bg{left:auto;width:60%;-webkit-mask-image:-webkit-linear-gradient(left,transparent 0,#000 35%);-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 35%);mask-image:linear-gradient(90deg,transparent 0,#000 35%)}',
+    '.skaz--wide .skaz-hero__bg img{-o-object-position:50% 20%;object-position:50% 20%}',
+    '.skaz__body{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:start;-webkit-align-items:flex-start;-ms-flex-align:start;align-items:flex-start}',
+    '.skaz__aside{width:27%;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;padding:.3em 2em 0 0;-webkit-box-sizing:border-box;box-sizing:border-box}',
+    '.skaz__main{-webkit-box-flex:1;-webkit-flex:1;-ms-flex:1;flex:1;min-width:0}',
+    '@media screen and (max-width:767px){.skaz__aside{display:none}}',
+    '.skaz-card-compact .explorer-card__head,.skaz-card-compact .explorer-card__title{display:none}',
+    '.skaz-card-compact .explorer-card__head-body{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;margin:2.2em 0 0;padding:0}',
+    '.skaz-card-compact .explorer-card__head-body>*{margin:0 1.1em .4em 0;font-size:1.1em;line-height:1.3}',
+    '.skaz-card-compact .explorer-card__head-rate{display:none}',
+    '.skaz-card-compact .explorer-card__head-age{display:none}',
+    '.skaz-hero__meta--corner{position:absolute;top:1.1em;right:1.3em;z-index:2;margin:0;padding:.4em .4em .1em .4em;-webkit-border-radius:.6em;border-radius:.6em;background:rgba(0,0,0,.4)}',
+    '.skaz-hero__meta--corner:empty{display:none}',
+    '.skaz-hero__meta--corner>*{opacity:1}',
+    '.skaz-hero__meta--corner>:last-child{margin-right:0}',
+    '.skaz-hero__age{font-size:.9em;line-height:1.2;padding:.1em .4em;border:1px solid rgba(255,255,255,.75);-webkit-border-radius:.3em;border-radius:.3em}',
+    '.skaz-card-compact .explorer-card__head-create{opacity:.8}',
+    '.skaz-card-compact .explorer-card__descr{font-size:1.1em;line-height:1.45}',
+    '.skaz-card-compact .explorer-card__genres{margin:.5em 0 0;font-size:1em;opacity:.55}',
+    '.skaz-hero__bg{position:absolute;top:0;left:0;right:0;bottom:0}',
+    '.skaz-hero__bg img{display:block;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;opacity:0;-webkit-transition:opacity .35s;transition:opacity .35s}',
+    '.skaz-hero__bg--loaded img{opacity:1}',
+    '.skaz-hero__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(left,rgba(10,11,17,.97) 0%,rgba(10,11,17,.9) 36%,rgba(10,11,17,.45) 68%,rgba(10,11,17,.1) 100%);background:linear-gradient(90deg,rgba(10,11,17,.97) 0%,rgba(10,11,17,.9) 36%,rgba(10,11,17,.45) 68%,rgba(10,11,17,.1) 100%)}',
+    '.skaz-hero__body{position:relative;padding:2.2em;max-width:64%}',
+    '.skaz-hero__title--logo{display:block;height:1.7em;max-width:62%;margin-bottom:.3em;background-repeat:no-repeat;background-position:left center;-webkit-background-size:contain;background-size:contain}',
+    '.skaz-hero__title{font-size:2.3em;font-weight:600;line-height:1.15;margin-bottom:.35em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
+    '.skaz-hero__meta{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:1.1em;margin-bottom:.7em}',
+    '.skaz-hero__meta>*{margin:0 .7em .3em 0;opacity:.8}',
+    '.skaz-hero__meta>.skaz-badge{opacity:1}',
+    '.skaz-hero__descr{font-size:1.05em;line-height:1.45;opacity:.65;margin-bottom:1.2em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
+    '.skaz-hero__actions--empty{display:none}',
+    '.skaz-hero--slim{min-height:0;margin-bottom:1.3em}',
+    '.skaz-hero--slim .skaz-hero__body{padding:1.4em 1.6em}',
+    '.skaz-hero--slim .skaz-hero__meta{margin-bottom:0}',
+    '.skaz-hero--slim .skaz-hero__title{margin-bottom:.25em}',
+    '.skaz-hero--slim .skaz-hero__title--logo{margin-bottom:.2em}',
+    '.skaz-hero__actions{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center}',
+    '.skaz-hero__hint{font-size:1em;line-height:1.5;opacity:.55;margin:0 0 0 1.3em;max-width:24em;padding:.1em .15em;overflow:hidden;white-space:nowrap;-o-text-overflow:ellipsis;text-overflow:ellipsis}',
+    '.skaz-hero__progress{position:relative;height:.3em;width:16em;max-width:100%;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.2);margin-top:.9em;overflow:hidden}',
+    '.skaz-hero__progress .time-line{display:block !important;height:100%;margin:0;background:none}',
+    '.skaz-hero__progress .time-line>div{height:100%;background:#fff}',
+
+    '.skaz-badge{display:inline-block;padding:.2em .55em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(255,255,255,.18);font-size:.78em;font-weight:600;letter-spacing:.04em;line-height:1.4}',
+    '.skaz-btn{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em 1.5em;-webkit-border-radius:2.4em;border-radius:2.4em;background:rgba(255,255,255,.12);font-size:1.15em;white-space:nowrap;margin:0 .8em .5em 0}',
+    '.skaz-btn>svg{width:1.15em;height:1.15em;margin-right:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}',
+    '.skaz-btn.focus{background:#fff;color:#000}',
+    '.skaz-btn--main{background:rgba(255,255,255,.82);color:#000}',
+    '.skaz-btn--main.focus{background:#fff;-webkit-box-shadow:0 .25em .9em rgba(0,0,0,.45);box-shadow:0 .25em .9em rgba(0,0,0,.45)}',
+    '.skaz-btn--ghost{background:rgba(255,255,255,.14);font-size:1.05em}',
+
+    '.skaz-section{margin-bottom:1.1em}',
+    '.skaz-section__title{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:.95em;letter-spacing:.12em;text-transform:uppercase;opacity:.5;margin-bottom:.7em}',
+    '.skaz-section__title:before{content:"";display:inline-block;width:.25em;height:1.1em;background:currentColor;margin-right:.6em;-webkit-border-radius:.2em;border-radius:.2em}',
+    '.skaz-section__body{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center}',
+    '.skaz-chip{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.55em 1.1em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,.07);margin:0 .7em .7em 0;font-size:1.05em;white-space:nowrap;max-width:24em}',
+    '.skaz-chip.focus{background:#fff;color:#000}',
+    '.skaz-chip--active{background:rgba(255,255,255,.16);-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5);box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)}',
+    '.skaz-chip--active.focus{-webkit-box-shadow:0 .2em .7em rgba(0,0,0,.4);box-shadow:0 .2em .7em rgba(0,0,0,.4)}',
+    '.skaz-chip__idx{font-size:.85em;opacity:.45;margin-right:.55em}',
+    '.skaz-chip__badge{font-size:.7em;font-weight:600;padding:.2em .45em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(255,255,255,.2);margin-right:.6em;line-height:1.4}',
+    '.skaz-chip.focus .skaz-chip__badge{background:rgba(0,0,0,.12)}',
+    '.skaz-chip--more{opacity:.75}',
+    '.skaz-chip__label{line-height:1.5;padding:.05em .1em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis}',
+    '.skaz-chip>svg{width:1em;height:1em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}',
+    '.skaz-chip__label+svg{margin-left:.6em;opacity:.6}',
+    '.skaz-chip>svg:first-child{margin-right:.55em;opacity:.7}',
+    '.skaz-chip--source{font-size:1.15em;padding:.5em 1.1em}',
+    '.skaz-chip--ghost{opacity:.5}',
+    '.skaz-chip--busy .skaz-chip__label{opacity:.5}',
+    '.skaz-chip__count{font-size:.75em;opacity:.6;margin-left:.45em;line-height:1.4}',
+    '.skaz-chip__dot{width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;margin-left:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;background:#4ade80}',
+    '.skaz-chip--checking{opacity:.55}',
+    '.skaz-chip--empty{opacity:.35}',
+
+    '.skaz-toolbar{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;margin-bottom:1em}',
+    '.skaz-toolbar__label{font-size:.95em;letter-spacing:.12em;text-transform:uppercase;opacity:.45;margin:0 .9em .7em 0}',
+    '.skaz-toolbar .skaz-btn--main{margin:0 1.4em .7em 0;font-size:1.1em;padding:.55em 1.3em}',
+    '.skaz-toolbar .skaz-btn__label{max-width:18em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;white-space:nowrap}',
+
+    '.skaz-card{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em;-webkit-border-radius:.9em;border-radius:.9em;background:rgba(255,255,255,.05);margin-bottom:.7em}',
+    '.skaz-card.focus{background:#fff;color:#000}',
+    '.skaz-card__thumb{position:relative;width:10.5em;height:5.9em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;-webkit-border-radius:.5em;border-radius:.5em;overflow:hidden;background:rgba(0,0,0,.35)}',
+    '.skaz-card__thumb img{position:absolute;top:0;left:0;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;opacity:0;-webkit-transition:opacity .3s;transition:opacity .3s}',
+    '.skaz-card__thumb--loaded img{opacity:1}',
+    '.skaz-card__num{position:absolute;top:0;left:0;right:0;bottom:0;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center;font-size:1.7em;font-weight:600;color:#fff;text-shadow:0 .05em .2em rgba(0,0,0,.7)}',
+    '.skaz-card__thumb--loaded .skaz-card__num{-webkit-box-pack:end;-webkit-justify-content:flex-end;-ms-flex-pack:end;justify-content:flex-end;-webkit-box-align:end;-webkit-align-items:flex-end;-ms-flex-align:end;align-items:flex-end;font-size:1.1em;padding:0 .5em .35em 0}',
+    '.skaz-card__thumb--fallback.skaz-card__thumb--loaded img{opacity:.4}',
+    '.skaz-card__thumb--fallback.skaz-card__thumb--loaded .skaz-card__num{-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:1.7em;padding:0}',
+    '.skaz-card__hdr{position:absolute;top:.4em;right:.4em;z-index:1;font-size:.62em;font-weight:700;letter-spacing:.08em;padding:.3em .5em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(12,13,20,.72);color:#f2c66b;-webkit-box-shadow:0 0 0 .1em rgba(242,198,107,.4);box-shadow:0 0 0 .1em rgba(242,198,107,.4)}',
+    '.skaz-card__hdr--dv{color:#c8b4ff;-webkit-box-shadow:0 0 0 .1em rgba(200,180,255,.4);box-shadow:0 0 0 .1em rgba(200,180,255,.4)}',
+    '.skaz-card__hdr--audio{color:#9fd8ff;-webkit-box-shadow:0 0 0 .1em rgba(159,216,255,.35);box-shadow:0 0 0 .1em rgba(159,216,255,.35)}',
+    '.skaz-card__hdr--second{top:2em}',
+    '.skaz-card__viewed{position:absolute;top:.5em;left:.5em;width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;background:#fff;opacity:.85;-webkit-box-shadow:0 0 0 .16em rgba(0,0,0,.4);box-shadow:0 0 0 .16em rgba(0,0,0,.4)}',
+    '.skaz-card__line{position:absolute;left:0;right:0;bottom:0;height:.28em;background:rgba(0,0,0,.5)}',
+    '.skaz-card__line .time-line{display:block !important;height:100%;margin:0;background:none}',
+    '.skaz-card__line .time-line>div{height:100%;background:#fff}',
+    '.skaz-card__body{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;padding:0 1.2em;min-width:1em;overflow:hidden}',
+    '.skaz-card__title{font-size:1.25em;line-height:1.4;margin-bottom:.3em;padding-bottom:.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}',
+    '.skaz-card__meta{font-size:.95em;line-height:1.45;opacity:.6;padding-bottom:.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}',
+    '.skaz-card__meta .skaz-dot{margin:0 .5em;opacity:.6}',
+    '.skaz-card__chips{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;margin-top:.35em}',
+    '.skaz-card__chip{font-size:.78em;letter-spacing:.03em;padding:.16em .5em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.12);white-space:nowrap;margin:0 .35em .35em 0}',
+    '.skaz-card.focus .skaz-card__chip{background:rgba(0,0,0,.12)}',
+    '.skaz__list--two{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-pack:justify;-webkit-justify-content:space-between;-ms-flex-pack:justify;justify-content:space-between}',
+    '.skaz__list--two .skaz-card{width:49.2%}',
+    '.skaz-card__match{display:inline-block;margin-top:.4em;padding:.15em .6em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(126,217,150,.2);color:#8fe0a4;font-size:.82em;font-weight:600}',
+    '.skaz-card--match .skaz-card__thumb{-webkit-box-shadow:inset 0 0 0 .13em rgba(126,217,150,.75);box-shadow:inset 0 0 0 .13em rgba(126,217,150,.75)}',
+    '.skaz-card__side{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;text-align:right;padding-right:.7em}',
+    '.skaz-card__time{font-size:.95em;opacity:.6;margin-top:.4em}',
+    '.skaz-card--soon{opacity:.45}',
+    '.skaz-card--nav .skaz-card__body{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center}',
+    '.skaz-card--nav .skaz-card__body{-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}',
+    '.skaz-card--nav .skaz-card__title{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;margin-bottom:0}',
+    '.skaz-card--nav .skaz-card__meta{width:100%;margin-top:.2em;font-size:.85em}',
+    '.skaz-card__go{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;opacity:.45;padding-left:1em}',
+    '.skaz-card__go>svg{width:1.2em;height:1.2em;-webkit-transform:rotate(-90deg);transform:rotate(-90deg)}',
+    '.skaz-card--slim{padding:.75em 1.1em}',
+    '.skaz-card--slim .skaz-card__thumb{display:none}',
+    '.skaz-card--slim .skaz-card__body{padding-left:0}',
+    '.skaz-card--slim .skaz-card__title{font-size:1.2em;margin-bottom:0}',
+    '.skaz-card__line--body{position:static;height:.25em;margin-top:.55em;-webkit-border-radius:.2em;border-radius:.2em;background:rgba(255,255,255,.18)}',
+    '.skaz-card.focus .skaz-card__line--body{background:rgba(0,0,0,.16)}',
+    '.skaz-card.focus .skaz-card__line--body .time-line>div{background:#000}',
+    '.skaz-card--slim .skaz-card__line{position:static;height:.25em;margin-top:.5em;-webkit-border-radius:.2em;border-radius:.2em;background:rgba(255,255,255,.16)}',
+    '.skaz-card--slim.focus .skaz-card__line{background:rgba(0,0,0,.15)}',
+    '.skaz-card--slim.focus .skaz-card__line .time-line>div{background:#000}',
+    '.skaz-list-group{font-size:.9em;letter-spacing:.12em;text-transform:uppercase;opacity:.45;margin:1.2em 0 .55em .2em}',
+    '.skaz-list-group:first-child{margin-top:0}',
+    '.skaz-card--file .skaz-card__thumb{width:4.4em;height:4.4em}',
+
+    '.skaz-skeleton__row{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em;-webkit-border-radius:.9em;border-radius:.9em;background:rgba(255,255,255,.04);margin-bottom:.7em;-webkit-animation:skazpulse 1.4s infinite;animation:skazpulse 1.4s infinite}',
+    '.skaz-skeleton__thumb{width:10.5em;height:5.9em;-webkit-border-radius:.5em;border-radius:.5em;background:rgba(255,255,255,.08);-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}',
+    '.skaz-skeleton__body{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;padding-left:1.2em}',
+    '.skaz-skeleton__line{height:1em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.08);margin-bottom:.7em}',
+    '.skaz-skeleton__line--short{width:35%;margin-bottom:0}',
+    '@-webkit-keyframes skazpulse{0%{opacity:.45}50%{opacity:1}100%{opacity:.45}}',
+    '@keyframes skazpulse{0%{opacity:.45}50%{opacity:1}100%{opacity:.45}}',
+
+    '.skaz-loading{padding:1.6em 1.8em;-webkit-border-radius:1em;border-radius:1em;background:rgba(255,255,255,.05);margin-bottom:1.2em}',
+    '.skaz-loading__title{font-size:1.4em;margin-bottom:.35em}',
+    '.skaz-loading__text{font-size:1.05em;opacity:.6;margin-bottom:1em}',
+    '.skaz-loading__bar{position:relative;height:.3em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.14);overflow:hidden}',
+    '.skaz-loading__bar>div{height:100%;width:0;background:#fff;-webkit-transition:width .4s;transition:width .4s}',
+
+    '.skaz-note{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:2em;-webkit-border-radius:1em;border-radius:1em;background:rgba(255,255,255,.05)}',
+    '.skaz-note__main{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;min-width:1em}',
+    '.skaz-note__qr{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;margin-left:2em;text-align:center}',
+    '.skaz-note__qr img{display:block;width:10.5em;height:10.5em;background:#fff;-webkit-border-radius:.6em;border-radius:.6em}',
+    '.skaz-note__qr-caption{font-size:.85em;opacity:.55;margin-top:.6em;max-width:11em}',
+    '.skaz-note__link{margin-top:.5em;font-size:.95em;opacity:.8;word-break:break-all}',
+    '.skaz-note__text a{color:#fff;text-decoration:underline}',
+    '.skaz-note__text img{max-width:9em;height:auto;background:#fff;padding:.4em;-webkit-border-radius:.4em;border-radius:.4em;margin-top:.7em;opacity:1}',
+
+    '.skaz-holiday{position:fixed;left:0;top:0;right:0;bottom:0;z-index:100;overflow:hidden;pointer-events:none;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:end;-webkit-align-items:flex-end;-ms-flex-align:end;align-items:flex-end;-webkit-box-pack:start;-webkit-justify-content:flex-start;-ms-flex-pack:start;justify-content:flex-start}',
+    '.skaz-holiday__pic{display:block;margin:0 0 -.2em 0;max-width:26%;max-height:62%;-webkit-transform:translateX(-110%);transform:translateX(-110%);-webkit-transition:-webkit-transform .6s ease-out;transition:transform .6s ease-out}',
+    '.skaz-holiday--show .skaz-holiday__pic{-webkit-transform:translateX(0);transform:translateX(0)}',
+    '.skaz-note__text ul,.skaz-note__text ol{margin:.5em 0;padding-left:1.2em}',
+    '.skaz-note__title{font-size:1.6em;margin-bottom:.4em;line-height:1.25}',
+    '.skaz-note__text{font-size:1.1em;color:rgba(255,255,255,.62);margin-bottom:1.3em;line-height:1.4}',
+    '.skaz-note__actions{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}',
+    '.skaz-note__timer{font-weight:600}',
+
+    '.skaz-group{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.5em 1.1em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,.07);margin:0 .7em .7em 0;font-size:1.1em;white-space:nowrap}',
+    '.skaz-group.focus{background:#fff;color:#000}',
+    '.skaz-group--open{background:rgba(255,255,255,.2);-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5);box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)}',
+    '.skaz-group--open.focus{-webkit-box-shadow:0 .2em .7em rgba(0,0,0,.4);box-shadow:0 .2em .7em rgba(0,0,0,.4)}',
+    '.skaz-group__count{font-size:.78em;opacity:.55;margin-left:.6em}',
+    '.skaz-group__mark{width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;background:#fff;margin-right:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}',
+    '.skaz-drop{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.3em 0 0 1em;margin:0 0 .7em .3em;-webkit-box-shadow:inset .16em 0 0 rgba(255,255,255,.18);box-shadow:inset .16em 0 0 rgba(255,255,255,.18)}',
+
+    '.skaz__list--grid{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;margin:0 -.45em}',
+    '.skaz__list--grid .skaz-card{display:block;width:25%;margin:0 0 1em 0;padding:0 .45em;background:none}',
+    '.skaz__list--grid .skaz-card.focus{background:none;color:inherit}',
+    '.skaz__list--grid .skaz-card__thumb{width:100%;height:0;padding-top:56%}',
+    '.skaz__list--grid .skaz-card.focus .skaz-card__thumb{-webkit-box-shadow:0 0 0 .2em #fff;box-shadow:0 0 0 .2em #fff}',
+    '.skaz__list--grid .skaz-card__body{padding:.6em .1em 0 .1em}',
+    '.skaz__list--grid .skaz-card__title{font-size:1.1em}',
+    '.skaz__list--grid .skaz-card__side{position:absolute;left:.5em;right:auto;top:auto;bottom:.6em;text-align:left;padding:0;z-index:1}',
+    '.skaz__list--grid .skaz-card__quality{background:rgba(12,13,20,.72);color:#fff;font-weight:700;padding:.22em .5em;-webkit-box-shadow:0 0 0 .09em rgba(255,255,255,.22);box-shadow:0 0 0 .09em rgba(255,255,255,.22)}',
+    '.skaz__list--grid .skaz-card.focus .skaz-card__quality{background:#fff;color:#0c0d14;-webkit-box-shadow:none;box-shadow:none}',
+    '.skaz__list--grid .skaz-card__time{display:none}',
+    '.skaz__list--grid .skaz-card__num{-webkit-box-pack:start;-webkit-justify-content:flex-start;-ms-flex-pack:start;justify-content:flex-start;-webkit-box-align:start;-webkit-align-items:flex-start;-ms-flex-align:start;align-items:flex-start;padding:.4em 0 0 .55em;font-size:1.2em}',
+
+    '.skaz-hero__season{font-size:.95em;opacity:.55;margin-top:.8em}',
+
+    '@media screen and (max-width:1200px){',
+    '.skaz__list--grid .skaz-card{width:33.3333%}',
+    '}',
+    '@media screen and (max-width:580px){',
+    '.skaz__list--grid .skaz-card{width:50%}',
+    '.skaz-hero__body{max-width:100%;padding:1.3em}',
+    '.skaz-hero__title{font-size:1.7em}',
+    '.skaz-hero__title--logo{height:2.4em;max-width:52%}',
+    '.skaz-hero__descr{display:none}',
+    '.skaz-hero__shade{background:-webkit-linear-gradient(top,rgba(10,11,17,.55) 0%,rgba(10,11,17,.94) 60%);background:linear-gradient(180deg,rgba(10,11,17,.55) 0%,rgba(10,11,17,.94) 60%)}',
+    '.skaz-card__thumb{width:7em;height:4.4em}',
+    '.skaz-card__side{display:none}',
+    '.skaz__list--grid .skaz-card__side{display:block}',
+    '.skaz__list--two .skaz-card{width:100%}',
+    '.skaz-chip{max-width:16em}',
+    '}',
+    '</style>'
+  ].join('');
 
   function component(object) {
     var network = new Network();
@@ -265,8 +1449,18 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     var images = [];
     var number_of_requests = 0;
     var number_of_requests_timer;
+    var fileurl_cache = {};
+    var fileurl_prefetching = {};
+    var prefetch_timer = null;
+    var prefetch_network = null;
+    var FILEURL_TTL = 90 * 1000;
+    var episodes_cache = {};
+    var fill_network = new Lampa.Reguest();
+    var FILL_VOICES_MAX = 10;
+    var FILL_SOURCES_MAX = 4;
     var life_wait_times = 0;
     var life_wait_timer;
+    var life_early = false;
     var filter_sources = {};
     var filter_translate = {
       season: Lampa.Lang.translate('torrent_serial_season'),
@@ -277,54 +1471,2038 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
       season: [],
       voice: []
     };
-	
+
     if (balansers_with_search == undefined) {
       network.timeout(10000);
-      network.silent(account('http://online'+dd+'3.skaz.tv/lite/withsearch'), function(json) {
+      network.silent(account(skazProto+'online'+dd+'3.skaz.tv/lite/withsearch'), function(json) {
         balansers_with_search = json;
       }, function() {
 		  balansers_with_search = [];
 	  });
     }
-	
+
+    function sourceTitle(e) {
+      var src = sources[e];
+      if (!src) return e;
+      return src.voices > 0 ? src.name + ' · ' + src.voices + ' ' + Lampa.Lang.translate('skaz_src_voices') : src.name;
+    }
     function balanserName(j) {
       var bals = j.balanser;
       var name = j.name.split(' ')[0];
       return (bals || name).toLowerCase();
     }
-	
+
+    function qualityWeight(label) {
+      if (label === undefined || label === null) return 0;
+      var s = ('' + label).toLowerCase();
+      var m = s.match(/(\d{3,4})\s*[pр]?/);
+      if (m) {
+        var n = parseInt(m[1], 10);
+        if (!isNaN(n)) return n;
+      }
+      if (s.indexOf('4k') !== -1 || s.indexOf('uhd') !== -1) return 2160;
+      if (s.indexOf('2k') !== -1 || s.indexOf('qhd') !== -1) return 1440;
+      if (s.indexOf('fullhd') !== -1 || s.indexOf('full hd') !== -1 || s.indexOf('fhd') !== -1) return 1080;
+      if (s.indexOf('hd') !== -1) return 720;
+      if (s.indexOf('sd') !== -1) return 480;
+      return 0;
+    }
+
+    function sortSourcesByQuality(keys, sources_map) {
+      if (Lampa.Storage.get('lampac_sort_sources_quality', true) === false) return keys;
+      if (!keys || keys.length < 2) return keys;
+      var indexed = [];
+      var i;
+      for (i = 0; i < keys.length; i++) {
+        var src = sources_map[keys[i]];
+
+        var real = SkazUI.qualityRank(SkazUI.knownQuality(keys[i]));
+        indexed.push({
+          key: keys[i],
+          shown: src && src.show ? 1 : 0,
+          w: real ? real * 10000 : (src ? qualityWeight(src.name) : 0),
+          i: i
+        });
+      }
+      indexed.sort(function(a, b) {
+        if (b.shown !== a.shown) return b.shown - a.shown;
+        if (b.w !== a.w) return b.w - a.w;
+        return a.i - b.i;
+      });
+      var result = [];
+      for (i = 0; i < indexed.length; i++) result.push(indexed[i].key);
+      return result;
+    }
+
 	function clarificationSearchAdd(value){
 		var id = Lampa.Utils.hash(object.movie.number_of_seasons ? object.movie.original_name : object.movie.original_title);
 		var all = Lampa.Storage.get('clarification_search','{}');
-		
+
 		all[id] = value;
-		
+
 		Lampa.Storage.set('clarification_search',all);
 	}
-	
+
 	function clarificationSearchDelete(){
 		var id = Lampa.Utils.hash(object.movie.number_of_seasons ? object.movie.original_name : object.movie.original_title);
 		var all = Lampa.Storage.get('clarification_search','{}');
-		
+
 		delete all[id];
-		
+
 		Lampa.Storage.set('clarification_search',all);
 	}
-	
+
 	function clarificationSearchGet(){
 		var id = Lampa.Utils.hash(object.movie.number_of_seasons ? object.movie.original_name : object.movie.original_title);
 		var all = Lampa.Storage.get('clarification_search','{}');
-		
+
 		return all[id];
 	}
-	
+
+    var modern = SkazUI.enabled();
+    var ui = {};
+    var ui_items = [];
+    var ui_enter = null;
+    var ui_focus = '';
+    var ui_tried = {};
+    var ui_open = '';
+    var ui_nav = false;
+    var season_pinned = false;
+    var similar_list = null;
+    var similar_auto = false;
+    var similar_shown = false;
+    var last_origin = '';
+    var request_gen = 0;
+    var probe_nets = [];
+    var probe_busy = false;
+    var hero_jump = '';
+    var ui_all_sources = false;
+    var sources_stale = false;
+    var sources_timer;
+    var pending_source = '';
+    var ui_page = -1;
+    var ui_page_focus = -1;
+    var ui_draw_params;
+    var probe_auto = false;
+    var probe_timer;
+    var probe_sort_timer;
+    var ui_watchdog;
+    var ui_load_timer;
+    var ui_load_started = 0;
+    var ui_load_found = 0;
+    var ui_load_percent = 0;
+
+    this.uiFrame = function() {
+      if (!ui.root) {
+        ui.root = $('<div class="skaz"></div>');
+        ui.hero_box = $('<div class="skaz__hero"></div>');
+        ui.rows = $('<div class="skaz__rows"></div>');
+        ui.list = $('<div class="skaz__list"></div>');
+        if (ui.aside) {
+          ui.main = $('<div class="skaz__main"></div>').append(ui.rows).append(ui.list);
+          ui.body = $('<div class="skaz__body"></div>').append(ui.aside).append(ui.main);
+          ui.root.addClass('skaz--wide').append(ui.hero_box).append(ui.body);
+        } else {
+          ui.root.append(ui.hero_box).append(ui.rows).append(ui.list);
+        }
+      }
+      if (!ui.root.parent().length) {
+        scroll.clear();
+        scroll.append(ui.root);
+      }
+      return ui.root;
+    };
+
+    this.uiHoliday = function() {
+      if (ui.holiday_done) return;
+      ui.holiday_done = true;
+
+      var _this = this;
+      var day = new Date();
+      if (day.getMonth() !== 8 || day.getDate() !== 3) return;
+      if (Math.random() >= 0.2) return;
+
+      var url = SkazUI.holidayImage();
+      if (!url) return;
+
+      var box = $('<div class="skaz-holiday"><img class="skaz-holiday__pic" alt=""></div>');
+      var pic = box.find('img');
+
+      ui.holiday_box = box;
+      $('body').append(box);
+
+      pic.on('load', function() {
+        if (Lampa.Player && Lampa.Player.opened && Lampa.Player.opened()) return _this.uiHolidayStop();
+        clearTimeout(ui.holiday_wait);
+        ui.holiday_show = setTimeout(function() {
+          box.addClass('skaz-holiday--show');
+        }, 40);
+        ui.holiday_hide = setTimeout(function() {
+          box.removeClass('skaz-holiday--show');
+          ui.holiday_gone = setTimeout(function() {
+            _this.uiHolidayStop();
+          }, 800);
+        }, 3000);
+      }).on('error', function() {
+        _this.uiHolidayStop();
+      });
+
+      ui.holiday_wait = setTimeout(function() {
+        _this.uiHolidayStop();
+      }, 8000);
+
+      pic.attr('src', url);
+    };
+
+    this.uiHolidayStop = function() {
+      clearTimeout(ui.holiday_wait);
+      clearTimeout(ui.holiday_show);
+      clearTimeout(ui.holiday_hide);
+      clearTimeout(ui.holiday_gone);
+      if (ui.holiday_box) {
+        ui.holiday_box.remove();
+        ui.holiday_box = null;
+      }
+    };
+
+    this.uiSkeleton = function(count) {
+      var box = $('<div class="skaz-skeleton"></div>');
+      for (var i = 0; i < (count || 4); i++) {
+        box.append('<div class="skaz-skeleton__row"><div class="skaz-skeleton__thumb"></div><div class="skaz-skeleton__body"><div class="skaz-skeleton__line"></div><div class="skaz-skeleton__line skaz-skeleton__line--short"></div></div></div>');
+      }
+      return box;
+    };
+
+    this.uiCompactCard = function() {
+      var root = files.render();
+      var card = root.find('.explorer-card');
+      if (!card.length || ui.aside) return;
+      card.addClass('skaz-card-compact');
+      card.find('.explorer-card__head-img').removeClass('selector');
+      card.find('.explorer-card__descr').after(card.find('.explorer-card__head-body'));
+      card.find('.explorer-card__head-body').after(card.find('.explorer-card__genres'));
+      ui.age = $.trim(card.find('.explorer-card__head-age').text());
+      root.addClass('skaz-wide');
+      ui.aside = $('<div class="skaz__aside"></div>').append(card);
+    };
+
+    this.uiLoadingPanel = function() {
+      var _this = this;
+      this.uiFrame();
+      ui_load_started = Date.now();
+      ui_load_found = 0;
+      ui_load_percent = 0;
+      ui.load = $('<div class="skaz-loading">' +
+        '<div class="skaz-loading__title"></div>' +
+        '<div class="skaz-loading__text"></div>' +
+        '<div class="skaz-loading__bar"><div></div></div>' +
+        '</div>');
+      ui.load.find('.skaz-loading__title').text(Lampa.Lang.translate('skaz_loading_title'));
+      this.uiWatch(SkazUI.WATCHDOG_FIRST);
+      ui.list.empty().append(ui.load).append(this.uiSkeleton(3));
+      this.uiLoadingText();
+      clearInterval(ui_load_timer);
+      ui_load_timer = setInterval(function() {
+        _this.uiLoadingText();
+      }, 1000);
+    };
+
+    this.uiLoadingText = function() {
+      if (!ui.load || !ui.load.parent().length) return this.uiLoadingStop();
+      var seconds = Math.max(0, Math.round((Date.now() - ui_load_started) / 1000));
+      var text = ui_load_found ?
+        Lampa.Lang.translate('skaz_loading_found').replace('{n}', ui_load_found) :
+        Lampa.Lang.translate('skaz_loading_start');
+      text += ' · ' + seconds + Lampa.Lang.translate('skaz_sec');
+      if (seconds >= 12 && ui_load_percent < 100) text += ' · ' + Lampa.Lang.translate('skaz_loading_slow');
+      ui.load.find('.skaz-loading__text').text(text);
+
+      var percent = Math.max(ui_load_percent, Math.min(90, seconds * 7));
+      ui.load.find('.skaz-loading__bar>div').css('width', percent + '%');
+    };
+
+    this.uiLoadingProgress = function(json, times) {
+      if (!ui.load || !ui.load.parent().length) return;
+      var list = (json && json.online) || [];
+      var found = 0;
+      list.forEach(function(item) {
+        if (item.show) found++;
+      });
+      ui_load_found = found;
+      ui_load_percent = json && json.ready ? 100 : Math.min(95, Math.round((times / 15) * 100));
+      this.uiWatch(SkazUI.WATCHDOG_FIRST);
+      this.uiLoadingText();
+    };
+
+    this.uiLoadingStop = function() {
+      clearInterval(ui_load_timer);
+      ui_load_timer = null;
+      ui.load = null;
+    };
+
+    this.uiWatch = function(seconds) {
+      var _this = this;
+      clearTimeout(ui_watchdog);
+      if (!modern) return;
+      ui_watchdog = setTimeout(function() {
+        if (Lampa.Activity.active().activity !== _this.activity) return;
+        network.clear();
+        _this.doesNotAnswer({
+          timeout: true
+        });
+      }, (seconds || SkazUI.WATCHDOG) * 1000);
+    };
+
+    this.uiWatchStop = function() {
+      clearTimeout(ui_watchdog);
+      ui_watchdog = null;
+    };
+
+    this.uiLoading = function() {
+      this.uiFrame();
+      this.uiLoadingStop();
+      this.uiWatch();
+      request_gen++;
+      network.clear();
+      clearInterval(balanser_timer);
+      this.clearImages();
+      ui.list.empty().append(this.uiSkeleton(4));
+      this.activity.loader(false);
+      this.activity.toggle();
+      if (!sourceKeys().length) {
+        var _this = this;
+        clearTimeout(sources_timer);
+        sources_timer = setTimeout(function() {
+          _this.sourcesCacheShow();
+        }, SkazUI.SOURCES_DELAY);
+      }
+    };
+
+    this.sourcesCacheSave = function(list) {
+      if (!object.movie.id || !list || !list.length) return;
+      var all = Lampa.Storage.cache('skaz_sources', 500, {});
+      all[object.movie.id] = {
+        time: Date.now(),
+        list: list
+      };
+      Lampa.Storage.set('skaz_sources', all);
+    };
+
+    this.sourcesCacheShow = function() {
+      if (!modern || object.balanser || sourceKeys().length) return;
+      var all = Lampa.Storage.cache('skaz_sources', 500, {});
+      var mine = all[object.movie.id];
+      if (!mine || !mine.list || Date.now() - (mine.time || 0) > SkazUI.SOURCES_TTL) return;
+      var keys = [];
+      mine.list.forEach(function(item) {
+        if (!item || !item.name) return;
+        sources[item.key] = {
+          url: item.url,
+          name: item.name,
+          show: item.show,
+          voices: item.voices || 0
+        };
+        keys.push(item.key);
+      });
+      if (!keys.length) return;
+      filter_sources = keys;
+      sources_stale = true;
+      var last_map = Lampa.Storage.cache('online_last_balanser', 3000, {});
+      var want = last_map[object.movie.id] || Lampa.Storage.get('online_balanser', '');
+      balanser = sources[want] ? want : keys[0];
+      this.uiRows();
+    };
+
+    this.sourcesLive = function() {
+      sources_stale = false;
+      clearTimeout(sources_timer);
+      if (!pending_source) return;
+      var name = pending_source;
+      pending_source = '';
+      if (sources[name] && name !== balanser) this.switchSource(name);
+    };
+
+    this.uiFocusTarget = function() {
+      return last;
+    };
+
+    this.uiFocusRestore = function(fallback) {
+      var element = false;
+      if (ui_focus && ui.root) {
+        var found = ui.root.find('[data-skaz-focus="' + ui_focus + '"]');
+        if (found.length) element = found[0];
+      }
+      ui_focus = '';
+      if (!element && fallback) element = fallback;
+      if (element) last = element;
+    };
+
+    this.uiPickResume = function(items) {
+      if (!items || !items.length) return null;
+      var serial = object.movie.name ? true : false;
+      var viewed = Lampa.Storage.cache('online_view', 5000, []);
+      var i;
+      if (!serial) {
+
+        var movie_choice = this.getChoice();
+        if (movie_choice.movie_view) {
+          for (i = 0; i < items.length; i++) {
+            if (items[i].hash_behold == movie_choice.movie_view) return items[i];
+          }
+        }
+        var pref = Lampa.Storage.get('skaz_voice_pref', '');
+        if (pref && Lampa.Storage.get('skaz_voice_auto', true) !== false) {
+          for (i = 0; i < items.length; i++) {
+            if (SkazUI.voiceKind(items[i].title || items[i].text) == pref) return items[i];
+          }
+        }
+        return items[0];
+      }
+      var choice = safeChoice(this.getChoice());
+      var season = items[0].season;
+
+      var reached = SkazUI.reached(object.movie, season);
+      if (!reached) {
+        var mark = choice.episodes_view ? parseInt(choice.episodes_view[season], 10) : 0;
+        if (mark > reached) reached = mark;
+        var history = this.watched();
+        if (history && history.episode && (!history.season || history.season == season)) {
+          var last_seen = parseInt(history.episode, 10) || 0;
+          if (last_seen > reached) reached = last_seen;
+        }
+        for (i = 0; i < items.length; i++) {
+          if (SkazUI.isSeen(items[i], viewed)) {
+            var num = parseInt(items[i].episode, 10) || 0;
+            if (num > reached) reached = num;
+          }
+        }
+      }
+      if (reached) {
+        for (i = 0; i < items.length; i++) {
+          if (items[i].episode == reached) {
+            var line = items[i].timeline;
+            if (line && line.percent > 0 && line.percent < 90) return items[i];
+
+            for (var j = i + 1; j < items.length; j++) {
+              if (!SkazUI.isSeen(items[j], viewed)) return items[j];
+            }
+            return items[i + 1] || items[i];
+          }
+        }
+
+        var best = null;
+        for (i = 0; i < items.length; i++) {
+          var value = parseInt(items[i].episode, 10) || 0;
+          if (value > reached && (!best || value < (parseInt(best.episode, 10) || 0))) best = items[i];
+        }
+        if (best) return best;
+        return items[items.length - 1];
+      }
+
+      for (i = 0; i < items.length; i++) {
+        if (!SkazUI.isSeen(items[i], viewed)) return items[i];
+      }
+      return items[0];
+    };
+
+    this.uiPlayButton = function() {
+      var _this = this;
+      if (!ui.play) {
+        ui.play = $('<div class="skaz-btn skaz-btn--main selector" data-skaz-focus="hero">' + SkazUI.icon.play + '<span class="skaz-btn__label"></span></div>');
+        ui.play.on('hover:enter', function() {
+          if (hero_jump && sources[hero_jump] && hero_jump != balanser) {
+            var to = hero_jump;
+            var aim = _this.uiPickResume(ui_items);
+            hero_jump = '';
+            if (aim && aim.episode) object.lampac_continue_episode = aim.episode;
+            else object.lampac_continue_movie = true;
+            return _this.switchSource(to);
+          }
+          _this.uiPlay(_this.uiPickResume(ui_items));
+        }).on('hover:long', function() {
+          _this.uiPlayMenu();
+        }).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+      }
+      return ui.play;
+    };
+
+    this.uiPlay = function(target, from_start) {
+      if (!target || !ui_enter) return;
+      if (from_start && target.timeclear) target.timeclear();
+      if (object.movie.id) Lampa.Favorite.add('history', object.movie, 100);
+      ui_enter(target, target.__html || $('<div></div>'));
+    };
+
+    this.uiNextItem = function(target) {
+      if (!target) return null;
+      for (var i = 0; i < ui_items.length; i++) {
+        if (ui_items[i] === target) return ui_items[i + 1] || null;
+      }
+      return null;
+    };
+
+    this.uiFreshItem = function() {
+      var viewed = Lampa.Storage.cache('online_view', 5000, []);
+      for (var i = 0; i < ui_items.length; i++) {
+        if (!SkazUI.isSeen(ui_items[i], viewed)) return ui_items[i];
+      }
+      return null;
+    };
+
+    this.uiNextButton = function() {
+      var _this = this;
+      if (!ui.next) {
+        ui.next = $('<div class="skaz-btn skaz-btn--ghost selector" data-skaz-focus="hero-next"><span class="skaz-btn__label"></span></div>');
+        ui.next.on('hover:enter', function() {
+          _this.uiPlay(_this.uiNextItem(_this.uiPickResume(ui_items)));
+        }).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+      }
+      return ui.next;
+    };
+
+    this.uiPlayMenu = function() {
+      var _this = this;
+      var target = this.uiPickResume(ui_items);
+      if (!target) return;
+      var enabled = Lampa.Controller.enabled().name;
+      var line = target.timeline;
+      var started = line && line.percent > 0 && line.percent < 90;
+      var name = function(item, key) {
+        var text = Lampa.Lang.translate(key);
+        return item.episode ? text + ' · ' + Lampa.Lang.translate('torrent_serial_episode') + ' ' + item.episode : text;
+      };
+      var menu = [{
+        title: name(target, started ? 'skaz_continue' : 'skaz_watch'),
+        item: target
+      }];
+      if (started) menu.push({
+        title: name(target, 'skaz_from_start'),
+        item: target,
+        reset: true
+      });
+      var next = this.uiNextItem(target);
+      if (next) menu.push({
+        title: name(next, 'skaz_next_episode'),
+        item: next
+      });
+      var fresh = this.uiFreshItem();
+      if (fresh && fresh !== target && fresh !== next) menu.push({
+        title: name(fresh, 'skaz_first_new'),
+        item: fresh
+      });
+      if (object.movie.name && ui_items.length > SkazUI.JUMP_FROM) menu.push({
+        title: Lampa.Lang.translate('skaz_jump_pick'),
+        jump: true
+      });
+      Lampa.Select.show({
+        title: Lampa.Lang.translate('title_action'),
+        items: menu,
+        onBack: function() {
+          Lampa.Controller.toggle(enabled);
+        },
+        onSelect: function(a) {
+          Lampa.Controller.toggle(enabled);
+          if (a.jump) return _this.uiToggle('jump');
+          _this.uiPlay(a.item, a.reset);
+        }
+      });
+    };
+
+    this.uiHeroTitle = function(movie) {
+      if (!ui.hero || !movie) return;
+      var want = movie.id || '';
+      if (ui.hero_movie === want) return;
+      ui.hero_movie = want;
+      var box = ui.hero.find('.skaz-hero__title');
+      if (!box.length) return;
+      var text = movie.title || movie.name || '';
+      box.removeClass('skaz-hero__title--logo').css('background-image', '').empty().text(text);
+      SkazUI.logoFind(movie, function(path) {
+        if (!ui.hero || ui.hero_movie !== want || object.movie.id !== movie.id) return;
+        var url = SkazUI.logoUrl(path);
+        if (!url) return;
+        var plain = function() {
+          var back = ui.hero ? ui.hero.find('.skaz-hero__title') : null;
+          if (!back || !back.length) return;
+          back.removeClass('skaz-hero__title--logo').css('background-image', '').empty().text(text);
+        };
+        var pic = new Image();
+        pic.onload = function() {
+          if (!ui.hero || ui.hero_movie !== want || object.movie.id !== movie.id) return;
+          if (!pic.naturalWidth || !pic.naturalHeight) return plain();
+          var now = ui.hero.find('.skaz-hero__title');
+          if (!now.length) return;
+          now.addClass('skaz-hero__title--logo').empty().css('background-image', 'url("' + url + '")');
+        };
+        pic.onerror = plain;
+        pic.src = url;
+      });
+    };
+
+    this.uiHero = function(items) {
+      var _this = this;
+      if (Lampa.Storage.get('skaz_hero', true) === false) {
+        ui.hero_box.empty();
+        ui.hero = null;
+        return;
+      }
+      var movie = object.movie;
+
+      var with_art = Lampa.Storage.get('skaz_hero_art', true) !== false;
+      if (!ui.hero) {
+        ui.hero = $('<div class="skaz-hero">' +
+          '<div class="skaz-hero__bg"><img alt=""></div><div class="skaz-hero__shade"></div>' +
+          '<div class="skaz-hero__body">' +
+          (with_art ? '<div class="skaz-hero__title"></div><div class="skaz-hero__meta"></div>' : '') +
+          '<div class="skaz-hero__actions"><div class="skaz-hero__hint"></div></div>' +
+          '<div class="skaz-hero__season" style="display:none"></div>' +
+          '<div class="skaz-hero__progress" style="display:none"></div>' +
+          '</div></div>');
+        if (!with_art) ui.hero.addClass('skaz-hero--compact');
+        if (with_art) this.uiHeroTitle(movie);
+        var art = movie.backdrop_path || movie.poster_path;
+        if (art) {
+          var back = ui.hero.find('.skaz-hero__bg');
+          var img = ui.hero.find('.skaz-hero__bg img')[0];
+          img.onload = function() {
+            back.addClass('skaz-hero__bg--loaded');
+          };
+          img.onerror = function() {};
+          img.src = Lampa.TMDB.image((ui.aside ? 't/p/w1280' : 't/p/w780') + art);
+        }
+        if (ui.aside) ui.hero.append(ui.hero.find('.skaz-hero__meta').addClass('skaz-hero__meta--corner'));
+        ui.hero_box.empty().append(ui.hero);
+      }
+
+      if (with_art) this.uiHeroTitle(movie);
+
+      var target = this.uiPickResume(items);
+      var button = this.uiPlayButton();
+      var serial_now = movie.name ? true : false;
+      var line_now = target ? target.timeline : null;
+      var unfinished = line_now && line_now.percent > 0 && line_now.percent < 90;
+
+      ui.play_show = !!target && !ui_nav && (serial_now || unfinished);
+      if (!ui.play_show) {
+
+        button.detach();
+        if (ui_nav) {
+          ui.hero_box.empty();
+          ui.hero = null;
+          return null;
+        }
+        ui.hero.find('.skaz-hero__hint').text('');
+        ui.hero.addClass('skaz-hero--slim');
+        ui.hero.find('.skaz-hero__actions').addClass('skaz-hero__actions--empty');
+        ui.hero.find('.skaz-hero__progress').empty().hide();
+        ui.hero.find('.skaz-hero__season').empty().hide();
+        return null;
+      }
+      ui.hero.removeClass('skaz-hero--slim');
+      ui.hero.find('.skaz-hero__actions').removeClass('skaz-hero__actions--empty').prepend(button);
+
+      var next_item = serial_now ? this.uiNextItem(target) : null;
+      var line_target = target.timeline;
+      var next_show = !!next_item && !!(line_target && line_target.percent > 0 && line_target.percent < 90);
+      var next_button = this.uiNextButton();
+      if (next_show) {
+        next_button.find('.skaz-btn__label').text(Lampa.Lang.translate('skaz_next_episode') +
+          ' · ' + Lampa.Lang.translate('torrent_serial_episode') + ' ' + next_item.episode);
+        button.after(next_button);
+      } else next_button.detach();
+
+      if (with_art) {
+        var meta = ui.hero.find('.skaz-hero__meta').empty();
+        var badge = SkazUI.shortQuality(target.quality || (target.qualitys ? Lampa.Arrays.getKeys(target.qualitys)[0] : ''));
+        if (badge) meta.append('<div class="skaz-badge">' + badge + '</div>');
+        if (movie.vote_average) meta.append('<div>★ ' + parseFloat(movie.vote_average + '').toFixed(1) + '</div>');
+        var year = ((movie.release_date || movie.first_air_date || '') + '').slice(0, 4);
+        if (year && !ui.aside) meta.append('<div>' + year + '</div>');
+        if (target.time && !ui.aside) meta.append('<div>' + SkazUI.esc(target.time) + '</div>');
+        if (ui.aside && ui.age) meta.append($('<div class="skaz-hero__age"></div>').text(ui.age));
+      }
+
+      var serial = movie.name ? true : false;
+      var line = target.timeline;
+      var started = line && line.percent > 0 && line.percent < 90;
+      var label = Lampa.Lang.translate(started ? 'skaz_continue' : 'skaz_watch');
+      if (serial && target.episode) {
+        label += ' · S' + (target.season || 1) + ' E' + target.episode;
+      }
+      var hist_src = _this.watched();
+      hero_jump = '';
+      if (hist_src && hist_src.balanser && hist_src.balanser != balanser &&
+          sources[hist_src.balanser] && !object.lampac_custom_select) {
+        hero_jump = hist_src.balanser;
+        label += ' · ' + (hist_src.balanser_name ||
+          SkazUI.splitSourceName(sources[hist_src.balanser].name).name);
+      }
+      button.find('.skaz-btn__label').text(label);
+
+      var hint = [];
+      if (!object.balanser && sources[balanser]) hint.push(SkazUI.splitSourceName(sources[balanser].name).name);
+      if (target.voice_name && target.voice_name !== Lampa.Lang.translate('skaz_unknown')) hint.push(SkazUI.cleanName(SkazUI.techStrip(target.voice_name)));
+      ui.hero.find('.skaz-hero__hint').text(ui.aside ? '' : hint.join(' · '));
+
+      var progress = ui.hero.find('.skaz-hero__progress').empty();
+      if (line && line.percent > 0) progress.show().append(Lampa.Timeline.render(line));
+      else progress.hide();
+
+      var season_line = ui.hero.find('.skaz-hero__season');
+      if (serial && !ui_nav && items.length > 1) {
+        var viewed = Lampa.Storage.cache('online_view', 5000, []);
+        var seen = 0;
+        items.forEach(function(item) {
+          if (SkazUI.isSeen(item, viewed)) seen++;
+        });
+        var progress_text = Lampa.Lang.translate('skaz_season_progress').replace('{seen}', seen).replace('{total}', items.length);
+
+        if (seen < items.length) {
+          progress_text += ' · ' + Lampa.Lang.translate('skaz_season_left').replace('{left}', items.length - seen);
+        }
+        season_line.text(progress_text).show();
+      } else season_line.hide();
+
+      return button;
+    };
+
+    this.uiFallbackArt = function() {
+      var movie = object.movie;
+      var path = function(value) {
+        if (!value || value === 'undefined') return '';
+        return String(value).indexOf('http') === 0 ? value : Lampa.TMDB.image('t/p/w300' + value);
+      };
+      var art = path(movie.backdrop_path) || path(movie.poster_path);
+      if (!art && Lampa.Utils.cardImgBackground) {
+        try {
+          art = Lampa.Utils.cardImgBackground(movie) || '';
+        } catch (e) {
+          art = '';
+        }
+      }
+      if (!art) art = path(movie.img);
+      return art;
+    };
+
+    this.uiSearch = function() {
+      var native_search = filter.render().find('.filter--search');
+      if (native_search.length) return native_search.trigger('hover:enter');
+      if (Lampa.Input && Lampa.Input.edit) {
+        var enabled = Lampa.Controller.enabled().name;
+        Lampa.Input.edit({
+          value: object.search || '',
+          free: true,
+          nosave: true,
+          title: Lampa.Lang.translate('search')
+        }, function(value) {
+          Lampa.Controller.toggle(enabled);
+          if (value && filter.onSearch) filter.onSearch(value);
+        });
+      }
+    };
+
+    this.uiRows = function() {
+      var _this = this;
+      var rows = ui.rows.empty();
+      var toolbar = $('<div class="skaz-toolbar"></div>');
+
+      var addChip = function(key, label, text, extra) {
+        if (label) toolbar.append($('<div class="skaz-toolbar__label"></div>').text(label));
+        var chip = $('<div class="skaz-chip selector"></div>');
+        chip.attr('data-skaz-focus', key);
+        if (extra && extra.badge) chip.append($('<span class="skaz-chip__badge"></span>').text(extra.badge));
+        chip.append($('<span class="skaz-chip__label"></span>').text(SkazUI.cleanName(text)));
+        if (!(extra && extra.action)) chip.append(SkazUI.icon.chevron);
+        if (ui_open == key) chip.addClass('skaz-chip--active');
+        chip.on('hover:enter', function() {
+          if (extra && extra.action) extra.action();
+          else _this.uiToggle(key);
+        }).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+        toolbar.append(chip);
+      };
+
+      if (!object.balanser && sourceKeys().length && balanser) {
+        var info = sources[balanser] || {};
+        var parts = SkazUI.splitSourceName(info.name || balanser);
+        addChip('source', Lampa.Lang.translate('lampac_balanser'), parts.name, {
+          badge: _this.sourceBadge(balanser, parts)
+        });
+      }
+
+      var choice = this.getChoice();
+      var seasons = filter_find.season || [];
+      if (seasons.length > 1) {
+        addChip('season', Lampa.Lang.translate('torrent_serial_season'), (seasons[choice.season] || seasons[0]).title);
+      }
+
+      var voices = filter_find.voice || [];
+      if (voices.length > 1) {
+        addChip('voice', Lampa.Lang.translate('torrent_parser_voice'), (voices[choice.voice] || voices[0]).title);
+      }
+
+      if (!ui_nav && object.movie.name && ui_items.length > SkazUI.JUMP_FROM) {
+        var page_now = SkazUI.pageAt(SkazUI.pages(ui_items.length), ui_page > 0 ? ui_page : 0);
+        addChip('jump', Lampa.Lang.translate('skaz_jump'), this.pageTitle(page_now));
+      }
+
+      if (similar_list && similar_list.length > 1 && !similar_shown) {
+        addChip('variants', '', Lampa.Lang.translate('skaz_similar_all'), {
+          badge: String(similar_list.length),
+          action: function() {
+            var saved = similar_list;
+            similar_auto = true;
+            _this.uiSimilars(saved, true);
+          }
+        });
+      }
+
+      rows.append(toolbar);
+
+      if (ui_open == 'source' && !object.balanser) this.uiSourceRow();
+      else if (ui_open == 'season') this.uiOptionRow('season');
+      else if (ui_open == 'voice') this.uiOptionRow('voice');
+      else if (ui_open == 'jump') this.uiJumpRow();
+    };
+
+    this.probeSkipped = function(name) {
+      return typeof name === 'string' && name.toLowerCase().indexOf('alloha') === 0;
+    };
+
+    this.sourceOrder = function(names) {
+      var _this = this;
+      var rank = function(name) {
+
+        if (name == balanser) return -1;
+        var state = _this.sourceState(name);
+        if (state == 'ok') return 0;
+        if (state == 'empty') return 2;
+        if (_this.probeSkipped(name) && SkazUI.qualityRank(_this.sourceBadge(name,
+          SkazUI.splitSourceName((sources[name] || {}).name || name)))) return 0;
+
+        return (sources[name] && sources[name].show) || SkazUI.knownQuality(name) ? 1 : 2;
+      };
+      var qcache = {};
+      var by_quality = Lampa.Storage.get('lampac_sort_sources_quality', true) !== false;
+      var quality = function(name) {
+        if (!by_quality) return 0;
+        if (qcache[name] === undefined) {
+          var info = sources[name] || {};
+          qcache[name] = SkazUI.qualityRank(_this.sourceBadge(name,
+            SkazUI.splitSourceName(info.name || name)));
+        }
+        return qcache[name];
+      };
+      return names.map(function(name, index) {
+        return {
+          name: name,
+          index: index
+        };
+      }).sort(function(a, b) {
+        return (rank(a.name) - rank(b.name)) ||
+          (quality(b.name) - quality(a.name)) ||
+          (a.index - b.index);
+      }).map(function(entry) {
+        return entry.name;
+      });
+    };
+
+    this.probeCache = function() {
+      var all = Lampa.Storage.cache('skaz_probe', 2000, {});
+      var mine = all[object.movie.id];
+      if (!mine) {
+        mine = {
+          time: Date.now(),
+          list: {}
+        };
+        all[object.movie.id] = mine;
+      }
+
+      var list = mine.list || {};
+      var now = Date.now();
+      for (var key in list) {
+        var entry = list[key] || {};
+        var stamp = entry.t || mine.time || 0;
+        var ttl = entry.s == 'ok' ? SkazUI.PROBE_TTL_OK : SkazUI.PROBE_TTL_EMPTY;
+        if (now - stamp > ttl) delete list[key];
+      }
+      mine.list = list;
+      return mine;
+    };
+
+    this.probeSave = function(name, state, count, quality) {
+      var all = Lampa.Storage.cache('skaz_probe', 2000, {});
+      var mine = this.probeCache();
+      var prev = mine.list[name] || {};
+      mine.list[name] = {
+        s: state,
+        c: count || 0,
+        t: Date.now()
+      };
+      if (state == 'ok' && (quality || prev.q)) mine.list[name].q = quality || prev.q;
+      all[object.movie.id] = mine;
+      Lampa.Storage.set('skaz_probe', all);
+    };
+
+    this.sourceBadge = function(name, parts) {
+      var entry = this.probeCache().list[name];
+      if (entry && entry.s == 'ok' && entry.q && !(sources[name] || {}).vip) return entry.q;
+      return SkazUI.sourceBadge(name, parts);
+    };
+
+    this.sourceState = function(name) {
+      var entry = this.probeCache().list[name];
+      return entry ? entry.s : '';
+    };
+
+    this.probeOrder = function(names) {
+      var rank = function(name) {
+        if (SkazUI.knownQuality(name)) return 0;
+        return (sources[name] && sources[name].show) ? 2 : 1;
+      };
+      return names.map(function(name, index) {
+        return {
+          name: name,
+          index: index
+        };
+      }).sort(function(a, b) {
+        return (rank(a.name) - rank(b.name)) || (a.index - b.index);
+      }).map(function(entry) {
+        return entry.name;
+      });
+    };
+
+    this.probeBackground = function() {
+      var _this = this;
+      if (!modern || probe_auto || object.balanser) return;
+      if (Lampa.Storage.get('skaz_probe_enable', true) === false) return;
+      clearTimeout(probe_timer);
+
+      probe_timer = setTimeout(function() {
+        if (probe_busy) return;
+        var all = sourceKeys();
+        if (all.length < 2) return;
+        probe_auto = true;
+        _this.probeSources(all);
+      }, SkazUI.PROBE_DELAY);
+    };
+
+    this.probeSettled = function() {
+      if (!modern || !ui.rows) return;
+      if (ui_open != 'source') return;
+      var row = ui.rows.find('.skaz-drop');
+      if (!row.length) return;
+      var names = [];
+      row.find('.skaz-chip').each(function() {
+        var key = $(this).attr('data-skaz-focus') || '';
+        if (key.indexOf('src:') !== 0) return;
+        key = key.slice(4);
+        if (key && key != 'more') names.push(key);
+      });
+      if (names.length < 2) return;
+      var sorted = this.sourceOrder(names);
+      var changed = false;
+      for (var i = 0; i < names.length; i++) {
+        if (names[i] !== sorted[i]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return;
+      for (var j = 0; j < sorted.length; j++) {
+        var chip = row.find('[data-skaz-focus="src:' + sorted[j] + '"]');
+        if (chip.length) row.append(chip);
+      }
+      var more = row.find('[data-skaz-focus="src:more"]');
+      if (more.length) row.append(more);
+      if (last) scroll.update($(last), true);
+    };
+
+    this.probeStop = function() {
+      probe_busy = false;
+      clearTimeout(probe_timer);
+      clearTimeout(probe_sort_timer);
+      this.probeSettled();
+      if (ui.rows) ui.rows.find('.skaz-chip--checking').removeClass('skaz-chip--checking');
+      probe_nets.forEach(function(net) {
+        net.clear();
+      });
+      probe_nets = [];
+    };
+
+    this.probeMark = function(name, state, count) {
+      if (!ui.rows) return;
+      var row = ui.rows.find('.skaz-drop');
+      if (!row.length) return;
+      var chip = row.find('[data-skaz-focus="src:' + name + '"]');
+      if (!chip.length) {
+
+        if (state !== 'ok') return;
+        chip = this.sourceChip(name);
+        row.append(chip);
+      }
+      chip.removeClass('skaz-chip--checking skaz-chip--empty');
+      chip.find('.skaz-chip__dot').remove();
+
+      var real = state == 'ok' ? this.sourceBadge(name) : SkazUI.knownQuality(name);
+      if (real && !(sources[name] || {}).vip) {
+        var mark = chip.find('.skaz-chip__badge');
+        if (!mark.length) chip.prepend($('<span class="skaz-chip__badge"></span>').text(real));
+        else mark.text(real);
+      }
+
+      if (state == 'empty') chip.addClass('skaz-chip--empty');
+      else if (state == 'ok') chip.append('<span class="skaz-chip__dot"></span>');
+
+      var _this = this;
+      clearTimeout(probe_sort_timer);
+      probe_sort_timer = setTimeout(function() {
+        _this.probeSettled();
+      }, 200);
+    };
+
+    this.probeSources = function(names) {
+      var _this = this;
+      if (Lampa.Storage.get('skaz_probe_enable', true) === false) return;
+      this.probeStop();
+      probe_busy = true;
+
+      var cached = this.probeCache().list;
+      var queue = (names || []).filter(function(name) {
+        if (typeof name !== 'string' || name == balanser) return false;
+        if (_this.probeSkipped(name)) return false;
+        if (!sources[name] || !sources[name].url) return false;
+        if (cached[name]) {
+          _this.probeMark(name, cached[name].s, cached[name].c);
+          return false;
+        }
+        return true;
+      });
+      queue = this.probeOrder(queue);
+
+      queue = queue.slice(0, SkazUI.PROBE_LIMIT);
+      var deadline = Date.now() + SkazUI.PROBE_BUDGET;
+
+      queue.forEach(function(name) {
+        var chip = ui.rows.find('[data-skaz-focus="src:' + name + '"]');
+        chip.addClass('skaz-chip--checking');
+      });
+
+      var index = 0;
+      var reported = 0;
+      var settle = function() {
+        if (++reported >= queue.length) _this.probeSettled();
+      };
+      var next = function() {
+        if (!probe_busy || index >= queue.length) return;
+        if (Date.now() > deadline) return _this.probeStop();
+        var name = queue[index++];
+        var net = new Network();
+        probe_nets.push(net);
+        net.timeout(SkazUI.PROBE_TIMEOUT);
+        net["native"](account(_this.requestParams(sources[name].url)), function(answer) {
+          relay(net, answer, object.movie.title || object.movie.original_title, function(str) {
+            _this.probeDone(name, str);
+            settle();
+            next();
+          });
+        }, function() {
+          _this.probeDone(name, '');
+          settle();
+          next();
+        }, false, {
+          dataType: 'text',
+          headers: {
+            'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', ''),
+            'X-Zprem-Key': Lampa.Storage.get('zpremkey', '')
+          }
+        });
+      };
+      for (var worker = 0; worker < SkazUI.PROBE_PARALLEL; worker++) next();
+    };
+
+    this.probeDone = function(name, answer) {
+      if (!probe_busy) return;
+      var text = typeof answer === 'string' ? answer : '';
+
+      if (text.indexOf('"rch"') !== -1 || (answer && answer.rch)) {
+        this.probeMark(name, 'skip', 0);
+        return;
+      }
+
+      if (text.indexOf('"accsdb"') !== -1 || text.indexOf('"blocked"') !== -1 ||
+          (answer && (answer.accsdb || answer.blocked))) {
+        this.probeMark(name, 'skip', 0);
+        return;
+      }
+
+      var found = (text.match(/videos__item/g) || []).length ||
+        (text.match(/"method"\s*:\s*"(play|call|link)"/g) || []).length;
+      var state = found ? 'ok' : 'empty';
+      var quality = found ? SkazUI.answerQuality(text) : '';
+      if (found) SkazUI.rememberQuality(name, quality || SkazUI.bestQualityFromText(text));
+      this.probeSave(name, state, found, quality);
+      this.probeMark(name, state, found);
+    };
+
+    this.uiToggle = function(key) {
+      var opening = ui_open != key;
+      ui_open = opening ? key : '';
+      if (!opening || key !== 'source') this.probeStop();
+
+      ui_focus = key;
+      if (opening) {
+        var choice = this.getChoice();
+        if (key == 'source' && balanser) ui_focus = 'src:' + balanser;
+        else if (key == 'season') ui_focus = 'season:' + (choice.season || 0);
+        else if (key == 'voice') ui_focus = 'voice:' + (choice.voice || 0);
+      }
+      this.uiRows();
+      this.uiFocusRestore(false);
+      Lampa.Controller.enable('content');
+    };
+
+    this.uiToolbarFocus = function() {
+      if (!modern || !ui.rows) return false;
+      var row = ui.rows.find('.skaz-toolbar');
+      var chip = row.find('[data-skaz-focus="source"]')[0] || row.find('.skaz-chip')[0];
+      if (!chip) return false;
+      last = chip;
+      scroll.update($(chip), true);
+      Lampa.Controller.collectionFocus(chip, scroll.render());
+      return true;
+    };
+
+    this.uiUpFallback = function() {
+      if (!ui.root || !last) return false;
+      if (this.uiToolbarFocused() || (ui.rows && ui.rows.find(last).length)) {
+        if (!ui.play || !ui.play.length || !ui.play.parent().length) return false;
+        last = ui.play[0];
+        scroll.update(ui.play, true);
+        Lampa.Controller.collectionFocus(last, scroll.render());
+        return true;
+      }
+      if (ui.list && ui.list.find(last).length) return this.uiToolbarFocus();
+      return false;
+    };
+
+    this.uiHeroFocused = function() {
+      return !!(modern && ui.hero_box && last && ui.hero_box.find(last).length);
+    };
+
+    this.uiToolbarFocused = function() {
+      if (!modern || !ui.rows || !last) return false;
+      return ui.rows.find('.skaz-toolbar').find(last).length > 0;
+    };
+
+    this.uiJumpRow = function() {
+      var _this = this;
+      var items = ui_items;
+      var pages = SkazUI.pages(items.length);
+      var row = $('<div class="skaz-drop"></div>');
+      var make = function(page) {
+        var chip = $('<div class="skaz-chip selector"></div>');
+        chip.attr('data-skaz-focus', 'jump:' + page.start);
+        chip.append($('<span class="skaz-chip__label"></span>').text(_this.pageTitle(page)));
+        if (page.start === ui_page) chip.addClass('skaz-chip--active');
+        chip.on('hover:enter', function() {
+          _this.uiShowPage(page.start, page.start);
+        }).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+        row.append(chip);
+      };
+      for (var i = 0; i < pages.length; i++) make(pages[i]);
+      ui.rows.append(row);
+    };
+
+    this.pageTitle = function(page) {
+      var first = parseInt(ui_items[page.start] && ui_items[page.start].episode, 10) || page.start + 1;
+      var last_num = parseInt(ui_items[page.end] && ui_items[page.end].episode, 10) || page.end + 1;
+      return first == last_num ? String(first) : first + '–' + last_num;
+    };
+
+    this.uiShowPage = function(start, focus_index) {
+      if (!ui_items.length) return;
+      ui_open = '';
+      ui_focus = '';
+      ui_page = start;
+      ui_page_focus = typeof focus_index === 'number' ? focus_index : start;
+      this.uiDraw(ui_items, ui_draw_params);
+    };
+
+    this.uiGoToItem = function(item) {
+      if (!item) return false;
+      for (var i = 0; i < ui_items.length; i++) {
+        if (ui_items[i] !== item) continue;
+        if (item.__html && item.__html.length) {
+          last = item.__html[0];
+          scroll.update(item.__html, true);
+          Lampa.Controller.collectionFocus(last, scroll.render());
+          return true;
+        }
+        this.uiShowPage(SkazUI.pageAt(SkazUI.pages(ui_items.length), i).start, i);
+        return true;
+      }
+      return false;
+    };
+
+    this.uiOptionRow = function(type) {
+      var _this = this;
+      var list = filter_find[type] || [];
+      var selected = this.getChoice()[type];
+      var order = list.map(function(entry, index) {
+        return {
+          entry: entry,
+          index: index
+        };
+      });
+
+      if (type == 'voice') {
+        var rank = function(title) {
+          var kind = SkazUI.voiceKind(title);
+          for (var i = 0; i < SkazUI.VOICE_KINDS.length; i++) {
+            if (SkazUI.VOICE_KINDS[i].key == kind) return i;
+          }
+          return 90;
+        };
+        order.sort(function(a, b) {
+          return (rank(a.entry.title) - rank(b.entry.title)) || (a.index - b.index);
+        });
+      }
+
+      var row = $('<div class="skaz-drop"></div>');
+      order.forEach(function(item) {
+        var chip = $('<div class="skaz-chip selector"></div>');
+        chip.attr('data-skaz-focus', type + ':' + item.index);
+        chip.append($('<span class="skaz-chip__label"></span>').text(SkazUI.cleanName(item.entry.title)));
+        if (item.index == selected) chip.addClass('skaz-chip--active');
+        chip.on('hover:enter', function() {
+          if (item.index == selected) return _this.uiToggle(type);
+          _this.uiSwitch(type, item.index);
+        }).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+        row.append(chip);
+      });
+      ui.rows.append(row);
+      this.probeSources(order);
+    };
+
+    this.uiSwitch = function(type, index) {
+      var list = filter_find[type] || [];
+      if (!list[index]) return;
+      var choice = this.getChoice();
+      if (type == 'season') this.seasonMemory(SkazUI.seasonNumber(list[index].title));
+      if (type == 'voice') {
+        choice.voice_name = list[index].title;
+        choice.voice_url = list[index].url;
+
+        Lampa.Storage.set('skaz_voice_pref', SkazUI.voiceKind(list[index].title));
+      }
+      ui_open = '';
+      choice[type] = index;
+      this.saveChoice(choice);
+      ui_focus = type;
+      this.uiLoading();
+      this.request(list[index].url);
+    };
+
+    this.uiSourceMenu = function() {
+      this.uiToggle('source');
+    };
+
+    this.sourceChip = function(name) {
+      var _this = this;
+      var info = sources[name] || {};
+      var parts = SkazUI.splitSourceName(info.name || name);
+      var chip = $('<div class="skaz-chip selector"></div>');
+      chip.attr('data-skaz-focus', 'src:' + name);
+      var badge = this.sourceBadge(name, parts);
+      if (badge) chip.append('<span class="skaz-chip__badge">' + badge + '</span>');
+      chip.append($('<span class="skaz-chip__label"></span>').text(parts.name));
+      if (info.voices > 0) chip.append($('<span class="skaz-chip__count"></span>').text(info.voices).attr('title', info.voices + ' ' + Lampa.Lang.translate('skaz_src_voices')));
+      if (name == balanser) chip.addClass('skaz-chip--active');
+
+      var known = this.probeCache().list[name];
+      if (known) {
+        if (known.s == 'empty') chip.addClass('skaz-chip--empty');
+        else if (known.s == 'ok') chip.append('<span class="skaz-chip__dot"></span>');
+      }
+      chip.on('hover:enter', function() {
+        ui_open = '';
+        if (name == balanser) {
+          ui_focus = 'source';
+          _this.uiRows();
+          _this.uiFocusRestore(false);
+          Lampa.Controller.enable('content');
+          return;
+        }
+        _this.switchSource(name);
+      }).on('hover:focus', function(e) {
+        last = e.target;
+        scroll.update($(e.target), true);
+      });
+      return chip;
+    };
+
+    this.uiSourceRow = function() {
+      var _this = this;
+      var cached = this.probeCache().list;
+      var all = sourceKeys();
+
+      var visible = all.filter(function(name) {
+        var info = sources[name] || {};
+        var state = cached[name] ? cached[name].s : '';
+        if (name == balanser) return true;
+        if (state == 'ok') return true;
+        if (state == 'empty') return false;
+
+        if (SkazUI.knownQuality(name)) return true;
+        return info.show;
+      });
+
+      var hidden = all.filter(function(name) {
+        return visible.indexOf(name) === -1;
+      });
+      if (ui_all_sources) visible = visible.concat(hidden);
+      visible = this.sourceOrder(visible);
+
+      var row = $('<div class="skaz-drop"></div>');
+      visible.forEach(function(name) {
+        row.append(_this.sourceChip(name));
+      });
+
+      if (!ui_all_sources && hidden.length) {
+        var more = $('<div class="skaz-chip skaz-chip--more selector"></div>');
+        more.attr('data-skaz-focus', 'src:more');
+        more.append($('<span class="skaz-chip__label"></span>')
+          .text(Lampa.Lang.translate('skaz_more_sources').replace('{count}', hidden.length)));
+        more.on('hover:enter', function() {
+          ui_all_sources = true;
+          ui_focus = 'src:' + (hidden[0] || balanser);
+          _this.uiRows();
+          _this.uiFocusRestore(false);
+          Lampa.Controller.enable('content');
+        }).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+        row.append(more);
+      }
+      ui.rows.append(row);
+      this.probeSources(all);
+    };
+
+    this.uiSwitch = function(type, index) {
+      var list = filter_find[type] || [];
+      if (!list[index]) return;
+      var choice = this.getChoice();
+      if (type == 'season') this.seasonMemory(SkazUI.seasonNumber(list[index].title));
+      if (type == 'voice') {
+        choice.voice_name = list[index].title;
+        choice.voice_url = list[index].url;
+
+        Lampa.Storage.set('skaz_voice_pref', SkazUI.voiceKind(list[index].title));
+      }
+      ui_open = '';
+      choice[type] = index;
+      this.saveChoice(choice);
+      ui_focus = type;
+      this.uiLoading();
+      this.request(list[index].url);
+    };
+
+    this.uiSourceMenu = function() {
+      this.uiToggle('source');
+    };
+
+    this.switchSource = function(name) {
+      if (!sources[name]) return;
+
+      if (sources_stale) {
+        pending_source = name;
+        balanser = name;
+        ui_open = '';
+        this.uiRows();
+        Lampa.Controller.toggle('content');
+        return;
+      }
+      if (!modern) {
+        object.lampac_custom_select = name;
+        return this.changeBalanser(name);
+      }
+      object.lampac_custom_select = name;
+      balanser = name;
+      source = sources[name].url;
+      Lampa.Storage.set('online_balanser', name);
+      Lampa.Storage.set('active_balanser', name);
+      this.updateBalanser(name);
+      filter_find = {
+        season: [],
+        voice: []
+      };
+      ui_tried[name] = true;
+      ui_open = '';
+      season_pinned = false;
+      similar_list = null;
+      similar_auto = false;
+      this.probeStop();
+      this.probeStop();
+      ui_focus = 'source';
+      this.uiLoading();
+      this.uiRows();
+      var chip = ui.rows.find('[data-skaz-focus="source"]')[0];
+      if (chip) last = chip;
+      this.find();
+      Lampa.Controller.toggle('content');
+    };
+
+    var sourceKeys = function() {
+      return Object.prototype.toString.call(filter_sources) === '[object Array]' ? filter_sources : [];
+    };
+
+    this.nextSource = function() {
+      var _this = this;
+      var keys = sourceKeys().filter(function(name) {
+        if (!sources[name] || name === balanser || ui_tried[name]) return false;
+        var state = _this.sourceState(name);
+        if (state == 'ok') return true;
+        if (state == 'empty') return false;
+
+        return sources[name].show || !!SkazUI.knownQuality(name);
+      });
+      if (!keys.length) return '';
+      return this.sourceOrder(keys)[0];
+    };
+
+    this.uiNote = function(params) {
+      var _this = this;
+      this.uiFrame();
+      this.uiLoadingStop();
+      this.uiWatchStop();
+      var note = $('<div class="skaz-note"><div class="skaz-note__main"><div class="skaz-note__title"></div><div class="skaz-note__text"></div><div class="skaz-note__actions"></div></div></div>');
+      var noBal = function(t) { return String(t || '').replace(/\s+(?:на|on)\s+\(?\{balanser\}\)?|\s*\(?\{balanser\}\)?/g, ''); };
+      note.find('.skaz-note__title').text(noBal(params.title));
+      note.find('.skaz-note__text').html(noBal(params.text));
+      var actions = note.find('.skaz-note__actions');
+      (params.actions || []).forEach(function(action) {
+        var button = $('<div class="skaz-btn selector"></div>');
+        if (action.icon) button.append(action.icon);
+        button.append($('<span></span>').text(action.title));
+        button.on('hover:enter', action.handler).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+        actions.append(button);
+      });
+
+      if (params.qr) {
+        var qr = $('<div class="skaz-note__qr"><img alt=""><div class="skaz-note__qr-caption"></div></div>');
+        qr.find('img').attr('src', SkazUI.qrImage(params.qr));
+        qr.find('.skaz-note__qr-caption').text(Lampa.Lang.translate('skaz_qr_hint'));
+        note.append(qr);
+
+        if (String(params.text || '').indexOf(params.qr) === -1) {
+          note.find('.skaz-note__text').append($('<div class="skaz-note__link"></div>').text(params.qr));
+        }
+      }
+      ui.list.removeClass('skaz__list--two').removeClass('skaz__list--grid');
+      ui.list.empty().append(note);
+      this.uiRows();
+      this.loading(false);
+      last = actions.find('.selector')[0] || false;
+      Lampa.Controller.enable('content');
+      return note;
+    };
+
+    this.uiDraw = function(items, params) {
+      var _this = this;
+      params = params || {};
+      if (!items.length) return this.empty();
+      var quality = params.similars ? '' : SkazUI.bestQuality(items);
+      this.probeSave(balanser, 'ok', items.length, quality);
+      if (quality) SkazUI.rememberQuality(balanser, quality);
+      this.probeBackground();
+      this.uiFrame();
+      this.uiLoadingStop();
+      this.uiWatchStop();
+      ui_items = items;
+      ui_enter = params.onEnter;
+      ui_draw_params = params;
+      similar_shown = false;
+      var serial = object.movie.name ? true : false;
+
+      var title_count = {};
+      items.forEach(function(item) {
+        var text = item.text || item.title || '';
+        title_count[text] = (title_count[text] || 0) + 1;
+      });
+
+      var looksEpisode = function(text) {
+        return /сери|episode|эпізод|эпизод/i.test(String(text || '')) || /^\s*\d+\s*$/.test(String(text || ''));
+      };
+      ui_nav = items.length > 1 && items.every(function(item) {
+        var text = item.text || item.title || '';
+        if (SkazUI.isSeasonLabel(text)) return true;
+
+        return serial && typeof item.episode === 'undefined' && !looksEpisode(text);
+      });
+
+      var draw_gen = request_gen;
+      this.getEpisodes(items[0].season, function(episodes) {
+
+        if (draw_gen !== request_gen) return;
+        var viewed = Lampa.Storage.cache('online_view', 5000, []);
+        var choice = safeChoice(_this.getChoice());
+        var fully = window.innerWidth > 580;
+        var list = ui.list.empty();
+        var focus_element = false;
+        var focus_mark = false;
+
+        if (serial && items[0] && items[0].season) {
+          var shown_season = parseInt(items[0].season);
+          var wanted_season = _this.seasonMemory();
+          if (shown_season && (!wanted_season || shown_season == wanted_season || _this.seasonIndexByMemory() >= 0)) {
+            _this.seasonMemory(shown_season);
+          }
+        }
+
+        var compact = !serial && !ui_nav && items.length > 1;
+        var quality_mixed = false;
+        var quality_seen = null;
+        for (var qi = 0; qi < items.length; qi++) {
+          var qitem = items[qi] || {};
+          if (qitem.quality) continue;
+          var qlabel = SkazUI.bestQualityFromText(qitem.voice_name || '', true) ||
+                       SkazUI.bestQualityFromText(qitem.text || qitem.title || '', true);
+          if (quality_seen === null) quality_seen = qlabel;
+          else if (qlabel !== quality_seen) {
+            quality_mixed = true;
+            break;
+          }
+        }
+        var grid = serial && !ui_nav && items.length > 3 && Lampa.Storage.get('skaz_view', 'grid') !== 'list';
+        if (grid) list.addClass('skaz__list--grid');
+        else list.removeClass('skaz__list--grid');
+        if (!serial && !ui_nav && items.length > 1) list.addClass('skaz__list--two');
+        else list.removeClass('skaz__list--two');
+
+        var paged = serial && !ui_nav && !params.similars && items.length > SkazUI.JUMP_FROM;
+        var page_start = 0;
+        var page_end = items.length - 1;
+        if (paged) {
+          var pages = SkazUI.pages(items.length);
+          var page;
+          if (ui_page < 0 || ui_page >= items.length) {
+            var resume_item = _this.uiPickResume(items);
+            var resume_at = 0;
+            for (var pi = 0; pi < items.length; pi++) {
+              if (items[pi] === resume_item) {
+                resume_at = pi;
+                break;
+              }
+            }
+            page = SkazUI.pageAt(pages, resume_at);
+          } else page = SkazUI.pageAt(pages, ui_page);
+          ui_page = page.start;
+          page_start = page.start;
+          page_end = page.end;
+        } else ui_page = 0;
+
+        items.forEach(function(element, index) {
+          var on_page = !paged || (index >= page_start && index <= page_end);
+          var episode = serial && episodes.length && !params.similars ? arrFind(episodes, function(e) {
+            return e.episode_number == element.episode;
+          }) : false;
+          var episode_num = element.episode || index + 1;
+          var episode_last = choice.episodes_view[element.season];
+          var voice_name = element.__alt_voice || (!serial && (element.voice_name || element.text)) || choice.voice_name || (filter_find.voice[0] ? filter_find.voice[0].title : false) || element.voice_name || (serial ? Lampa.Lang.translate('skaz_unknown') : element.text) || Lampa.Lang.translate('skaz_unknown');
+
+          if (element.quality) {
+            element.qualitys = element.quality;
+            element.quality = Lampa.Arrays.getKeys(element.quality)[0];
+          }
+          element.voice_name = voice_name;
+          var runtime = episode ? episode.runtime : object.movie.runtime;
+          element.time = runtime ? Lampa.Utils.secondsToTime(runtime * 60, true) : '';
+
+          var hash_timeline = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ':' : '', element.episode, object.movie.original_title].join('') : serial ? [object.movie.original_title, ':', episode_num].join('') : object.movie.original_title);
+          var hash_behold = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ':' : '', element.episode, object.movie.original_title, element.voice_name].join('') : serial ? [object.movie.original_title, ':', episode_num, element.voice_name].join('') : object.movie.original_title + element.voice_name);
+          element.hash_behold = hash_behold;
+          element.hash_timeline = hash_timeline;
+          element.timeline = Lampa.Timeline.view(hash_timeline, Lampa.Timeline.link ? Lampa.Timeline.link(object.movie, element.season, element.episode) : null);
+          if (element.season) {
+            element.translate_episode_end = _this.getLastEpisode(items);
+            element.translate_voice = element.voice_name;
+          }
+          var data = {
+            hash_timeline: hash_timeline,
+            hash_behold: hash_behold
+          };
+
+          var title = (episode ? episode.name : (element.text || element.title)) || object.movie.title || object.movie.name || '';
+          element.title = title;
+
+          var meta = [];
+          if (episode && episode.vote_average) meta.push('★ ' + parseFloat(episode.vote_average + '').toFixed(1));
+          if (episode && episode.air_date && fully) meta.push(SkazUI.dateFull(episode.air_date));
+          else if (!episode && !compact && object.movie.release_date && fully) meta.push(SkazUI.dateFull(object.movie.release_date));
+
+          element.__range = SkazUI.rangeKind(title) || SkazUI.rangeKind(voice_name);
+          element.__audio = SkazUI.audioKind(voice_name);
+          var voice_meta = SkazUI.cleanName(SkazUI.techStrip(voice_name));
+          if (!serial && !ui_nav && voice_meta && voice_name !== title && voice_name !== Lampa.Lang.translate('skaz_unknown')) meta.push(voice_meta);
+          else if (serial && element.__alt_voice && voice_meta) meta.push(voice_meta);
+
+          element.__meta_base = meta.slice();
+          var seen_line = element.timeline;
+          if (!ui_nav && seen_line && seen_line.percent > 0 && seen_line.duration > seen_line.time) {
+            element.__left = Lampa.Lang.translate('skaz_left') + ' ' + Lampa.Utils.secondsToTime(seen_line.duration - seen_line.time, true);
+            meta.push(element.__left);
+          }
+
+          var addViewed = function() {
+            if (!element.__html) return;
+            var box = element.__html.find('.skaz-card__thumb');
+            if (box.length && !box.find('.skaz-card__viewed').length) {
+
+              box.append('<div class="skaz-card__viewed"></div>');
+            }
+          };
+          element.mark = function() {
+            viewed = Lampa.Storage.cache('online_view', 5000, []);
+            if (viewed.indexOf(hash_behold) == -1) {
+              viewed.push(hash_behold);
+              Lampa.Storage.set('online_view', viewed);
+              addViewed();
+            }
+            choice = safeChoice(_this.getChoice());
+            if (!serial) choice.movie_view = hash_behold;
+            else {
+              choice.episodes_view[element.season] = episode_num;
+              SkazUI.rememberReach(object.movie, element.season, episode_num);
+            }
+            _this.saveChoice(choice);
+            var voice_text = choice.voice_name || element.voice_name || element.title;
+            if (voice_text.length > 30) voice_text = voice_text.slice(0, 30) + '...';
+            _this.watched({
+              balanser: balanser,
+              balanser_name: Lampa.Utils.capitalizeFirstLetter(sources[balanser] ? sources[balanser].name.split(' ')[0] : balanser),
+              voice_id: choice.voice_id,
+              voice_name: voice_text,
+              episode: element.episode,
+              season: element.season
+            });
+            _this.uiRefreshMarks();
+          };
+          element.unmark = function(quiet) {
+            viewed = Lampa.Storage.cache('online_view', 5000, []);
+            if (viewed.indexOf(hash_behold) !== -1) {
+              Lampa.Arrays.remove(viewed, hash_behold);
+              Lampa.Storage.set('online_view', viewed);
+              Lampa.Storage.remove('online_view', hash_behold);
+            }
+            var seen_by_time = element.timeline;
+            if (seen_by_time && seen_by_time.percent >= SkazUI.SEEN_PERCENT) {
+              seen_by_time.percent = 0;
+              seen_by_time.time = 0;
+              seen_by_time.duration = 0;
+              Lampa.Timeline.update(seen_by_time);
+            }
+            if (element.__html) element.__html.find('.skaz-card__viewed').remove();
+            if (!quiet) _this.uiRefreshMarks();
+          };
+          element.timeclear = function(quiet) {
+            element.timeline.percent = 0;
+            element.timeline.time = 0;
+            element.timeline.duration = 0;
+            Lampa.Timeline.update(element.timeline);
+            if (!quiet) _this.uiRefreshMarks();
+          };
+          if (!on_page) {
+            element.__html = null;
+            return;
+          }
+
+          var html = $('<div class="skaz-card selector">' +
+            '<div class="skaz-card__thumb"><img alt=""><div class="skaz-card__num"></div><div class="skaz-card__line"></div></div>' +
+            '<div class="skaz-card__body"><div class="skaz-card__title"></div><div class="skaz-card__meta"></div></div>' +
+            '<div class="skaz-card__side"><div class="skaz-card__quality"></div><div class="skaz-card__time"></div></div>' +
+            '</div>');
+          element.__html = html;
+          if (!serial) html.addClass('skaz-card--file');
+
+          if (ui_nav) html.addClass('skaz-card--nav');
+          var shown_title = SkazUI.techStrip(title) || title;
+          html.find('.skaz-card__title').text(shown_title);
+          if (!serial && !ui_nav) {
+            var brackets = SkazUI.titleParts(shown_title);
+            if (!brackets) html.find('.skaz-card__title').text(SkazUI.voiceReadable(shown_title));
+            if (brackets) {
+              html.find('.skaz-card__title').text(SkazUI.voiceReadable(brackets.name));
+              var chips = $('<div class="skaz-card__chips"></div>');
+              brackets.parts.forEach(function(part) {
+                chips.append($('<span class="skaz-card__chip"></span>').text(part));
+              });
+              html.find('.skaz-card__title').after(chips);
+            }
+          }
+          html.find('.skaz-card__meta').html(meta.map(function(part) {
+            return '<span>' + SkazUI.esc(part) + '</span>';
+          }).join('<span class="skaz-dot">●</span>'));
+          html.find('.skaz-card__num').text(SkazUI.episodeNumber(episode_num));
+          html.find('.skaz-card__time').text(element.time || '');
+
+          var badge = SkazUI.shortQuality(element.quality) || (quality_mixed ? SkazUI.bestQualityFromText(voice_name, true) || SkazUI.bestQualityFromText(title, true) : '');
+          if (badge) html.find('.skaz-card__quality').addClass('skaz-badge').text(badge);
+          else html.find('.skaz-card__quality').remove();
+          if (element.__range) html.find('.skaz-card__thumb').append($('<div class="skaz-card__hdr"></div>').addClass('skaz-card__hdr--' + element.__range).text(element.__range === 'dv' ? 'DV' : 'HDR'));
+          if (element.__audio) html.find('.skaz-card__thumb').append($('<div class="skaz-card__hdr skaz-card__hdr--audio"></div>').addClass(element.__range ? 'skaz-card__hdr--second' : '').text(element.__audio === 'atmos' ? 'Atmos' : 'DTS'));
+          if (grid && !ui_nav) html.find('.skaz-card__thumb').append(html.find('.skaz-card__side'));
+
+          var line_box = html.find('.skaz-card__line');
+          if (element.timeline && element.timeline.percent > 0) line_box.show().append(Lampa.Timeline.render(element.timeline));
+          else line_box.hide();
+
+          if (compact) {
+            line_box.addClass('skaz-card__line--body').appendTo(html.find('.skaz-card__body'));
+          }
+          if (!serial || ui_nav) html.find('.skaz-card__num').remove();
+          if (ui_nav) {
+            html.addClass('skaz-card--slim');
+            if (title_count[title] > 1) {
+              var provider = SkazUI.providerName(element.url);
+              if (provider) html.find('.skaz-card__meta').text(provider);
+            }
+            line_box.remove();
+            html.find('.skaz-card__thumb').remove();
+            html.find('.skaz-card__side').remove();
+            html.find('.skaz-card__body').append('<div class="skaz-card__go">' + SkazUI.icon.chevron + '</div>');
+          }
+
+          var thumb = html.find('.skaz-card__thumb');
+          var art = ui_nav ? '' : '';
+          var art_fallback = false;
+          if (ui_nav) art = '';
+          else if (episode && episode.still_path) art = Lampa.TMDB.image('t/p/w300' + episode.still_path);
+          else if (!serial && object.movie.backdrop_path && object.movie.backdrop_path !== 'undefined') art = Lampa.TMDB.image('t/p/w300' + object.movie.backdrop_path);
+          else {
+            art = _this.uiFallbackArt();
+            art_fallback = true;
+          }
+          if (art) {
+            if (art_fallback) thumb.addClass('skaz-card__thumb--fallback');
+            var img = html.find('img')[0];
+            img.onload = function() {
+              thumb.addClass('skaz-card__thumb--loaded');
+            };
+            img.onerror = function() {
+              thumb.removeClass('skaz-card__thumb--fallback');
+            };
+            img.src = art;
+            images.push(img);
+            if (!art_fallback) element.thumbnail = art;
+          }
+
+          if (!ui_nav && SkazUI.isSeen(element, viewed)) {
+            focus_mark = html;
+            addViewed();
+          }
+
+          if (!serial) {
+            if (choice.movie_view == hash_behold) focus_element = html;
+          } else if (typeof episode_last !== 'undefined' && episode_last == episode_num) {
+            focus_element = html;
+          }
+
+          html.on('hover:enter', function() {
+
+            if (ui_nav) {
+              if (!element.url) return;
+              ui_focus = '';
+              _this.uiLoading();
+              _this.request(element.url);
+              return;
+            }
+            if (object.movie.id) Lampa.Favorite.add('history', object.movie, 100);
+            if (params.onEnter) params.onEnter(element, html, data);
+          }).on('hover:focus', function(e) {
+            last = e.target;
+            if (params.onFocus) params.onFocus(element, html, data);
+            scroll.update($(e.target), true);
+          });
+
+          if (!ui_nav) _this.contextMenu({
+            html: html,
+            element: element,
+            onFile: function onFile(call) {
+              if (params.onContextMenu) params.onContextMenu(element, html, data, call);
+            },
+            onClearAllMark: function onClearAllMark() {
+              items.forEach(function(elem) {
+                if (elem.unmark) elem.unmark(true);
+              });
+              _this.uiRefreshMarks();
+            },
+            onClearAllTime: function onClearAllTime() {
+              items.forEach(function(elem) {
+                if (elem.timeclear) elem.timeclear(true);
+              });
+              _this.uiRefreshMarks();
+            }
+          });
+
+          list.append(html);
+        });
+
+        if (serial && episodes.length > items.length && !params.similars) {
+          episodes.slice(items.length).forEach(function(episode) {
+            var meta = [];
+            if (episode.vote_average) meta.push('★ ' + parseFloat(episode.vote_average + '').toFixed(1));
+            if (episode.air_date) meta.push(SkazUI.dateFull(episode.air_date));
+            var air = new Date((episode.air_date + '').replace(/-/g, '/'));
+            var days = Math.round((air.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+            var html = $('<div class="skaz-card skaz-card--soon">' +
+              '<div class="skaz-card__thumb"><img alt=""><div class="skaz-card__num"></div></div>' +
+              '<div class="skaz-card__body"><div class="skaz-card__title"></div><div class="skaz-card__meta"></div></div>' +
+              '<div class="skaz-card__side"><div class="skaz-card__time"></div></div>' +
+              '</div>');
+            html.find('.skaz-card__num').text(SkazUI.episodeNumber(episode.episode_number));
+            var soon_thumb = html.find('.skaz-card__thumb');
+            var soon_art = episode.still_path ? Lampa.TMDB.image('t/p/w300' + episode.still_path) : _this.uiFallbackArt();
+            if (soon_art) {
+              if (!episode.still_path) soon_thumb.addClass('skaz-card__thumb--fallback');
+              var soon_img = html.find('img')[0];
+              soon_img.onload = function() {
+                soon_thumb.addClass('skaz-card__thumb--loaded');
+              };
+              soon_img.onerror = function() {
+                soon_thumb.removeClass('skaz-card__thumb--fallback');
+              };
+              soon_img.src = soon_art;
+              images.push(soon_img);
+            }
+            html.find('.skaz-card__title').text(episode.name || '');
+            html.find('.skaz-card__meta').html(meta.map(function(part) {
+              return '<span>' + SkazUI.esc(part) + '</span>';
+            }).join('<span class="skaz-dot">●</span>'));
+            if (days > 0) html.find('.skaz-card__time').text(Lampa.Lang.translate('full_episode_days_left') + ': ' + days);
+            list.append(html);
+          });
+        }
+
+        var hero_button = _this.uiHero(items);
+        _this.uiRows();
+
+        var fallback = false;
+
+        if (ui_page_focus >= 0) {
+          var wanted = items[ui_page_focus];
+          if (wanted && wanted.__html && wanted.__html.length) fallback = wanted.__html[0];
+          ui_page_focus = -1;
+        }
+        if (!fallback && hero_button && hero_button.length && Lampa.Storage.get('lampac_continue_play', true) !== false) fallback = hero_button[0];
+        if (!fallback) fallback = (focus_element || focus_mark || false);
+        if (fallback && fallback.jquery) fallback = fallback[0];
+        if (!fallback) fallback = list.find('.skaz-card')[0];
+        _this.uiFocusRestore(fallback);
+
+        _this.loading(false);
+        Lampa.Controller.enable('content');
+
+        if (object.lampac_continue_episode) {
+          var target_ep = object.lampac_continue_episode;
+          delete object.lampac_continue_episode;
+          var target_item = arrFind(items, function(el) {
+            return el.episode == target_ep;
+          });
+          if (target_item && target_item.__html) {
+            setTimeout(function() {
+              last = target_item.__html[0];
+              scroll.update(target_item.__html, true);
+              target_item.__html.trigger('hover:enter');
+            }, 300);
+          }
+        }
+
+        if (object.lampac_continue_movie) {
+          delete object.lampac_continue_movie;
+          var resume_item = _this.uiPickResume(items);
+          if (resume_item && resume_item.__html) {
+            setTimeout(function() {
+              last = resume_item.__html[0];
+              scroll.update(resume_item.__html, true);
+              resume_item.__html.trigger('hover:enter');
+            }, 300);
+          }
+        }
+      });
+    };
+
+    this.markUpTo = function(element) {
+      if (!element) return;
+      var upto = parseInt(element.episode, 10) || 0;
+      if (!upto) return;
+      var viewed = Lampa.Storage.cache('online_view', 5000, []);
+      var changed = false;
+      for (var i = 0; i < ui_items.length; i++) {
+        var item = ui_items[i];
+        var num = parseInt(item.episode, 10) || 0;
+        if (!num || !item.hash_behold) continue;
+        if (num <= upto) {
+          if (viewed.indexOf(item.hash_behold) === -1) {
+            viewed.push(item.hash_behold);
+            changed = true;
+          }
+        } else {
+          if (viewed.indexOf(item.hash_behold) !== -1) {
+            Lampa.Arrays.remove(viewed, item.hash_behold);
+            Lampa.Storage.remove('online_view', item.hash_behold);
+            changed = true;
+          }
+          var line = item.timeline;
+          if (line && (line.percent || line.time)) {
+            line.percent = 0;
+            line.time = 0;
+            line.duration = 0;
+            Lampa.Timeline.update(line);
+          }
+        }
+      }
+      if (changed) Lampa.Storage.set('online_view', viewed);
+      SkazUI.setReach(object.movie, element.season, upto);
+      var choice = safeChoice(this.getChoice());
+      if (element.season) choice.episodes_view[element.season] = upto;
+      this.saveChoice(choice);
+      this.uiRefreshMarks();
+    };
+
+    this.uiRefreshMarks = function() {
+      if (!modern || !ui.list || !ui_items.length) return;
+      var viewed = Lampa.Storage.cache('online_view', 5000, []);
+      ui_items.forEach(function(element) {
+        var html = element.__html;
+        if (!html || !html.length) return;
+        if (element.hash_timeline) element.timeline = Lampa.Timeline.view(element.hash_timeline, Lampa.Timeline.link ? Lampa.Timeline.link(object.movie, element.season, element.episode) : null);
+        var line = element.timeline;
+        var box = html.find('.skaz-card__line');
+        if (box.length && line && line.percent > 0) box.show().empty().append(Lampa.Timeline.render(line));
+        else if (box.length) box.hide().empty();
+        if (element.__meta_base) {
+          var meta = element.__meta_base.slice();
+          if (line && line.percent > 0 && line.duration > line.time) {
+            meta.push(Lampa.Lang.translate('skaz_left') + ' ' + Lampa.Utils.secondsToTime(line.duration - line.time, true));
+          }
+          html.find('.skaz-card__meta').html(meta.map(function(part) {
+            return '<span>' + SkazUI.esc(part) + '</span>';
+          }).join('<span class="skaz-dot">\u25cf</span>'));
+        }
+        var thumb = html.find('.skaz-card__thumb');
+        if (thumb.length) {
+          var dot = thumb.find('.skaz-card__viewed');
+          if (SkazUI.isSeen(element, viewed)) {
+            if (!dot.length) thumb.append('<div class="skaz-card__viewed"></div>');
+          } else if (dot.length) dot.remove();
+        }
+      });
+      this.uiHero(ui_items);
+    };
+
+    this.uiSimilars = function(json, manual) {
+      var _this = this;
+      var rank = SkazUI.rankSimilars(json, object.movie);
+      var auto_enabled = Lampa.Storage.get('skaz_similar_auto', true) !== false;
+
+      if (!manual && !similar_auto && auto_enabled && rank.sure) {
+        similar_list = json;
+        similar_auto = true;
+        ui_focus = '';
+        this.uiLoading();
+        return this.request(rank.best.elem.url);
+      }
+      similar_list = json;
+      similar_shown = true;
+      this.uiFrame();
+      this.uiLoadingStop();
+      this.uiWatchStop();
+      var list = ui.list.empty();
+      rank.list.forEach(function(row) {
+        var elem = row.elem;
+        var info = [];
+        var year = ((elem.start_date || elem.year || object.movie.release_date || object.movie.first_air_date || '') + '').slice(0, 4);
+        if (year) info.push(year);
+        if (elem.details) info.push(elem.details);
+        var html = $('<div class="skaz-card skaz-card--file selector">' +
+          '<div class="skaz-card__thumb"><img alt=""></div>' +
+          '<div class="skaz-card__body"><div class="skaz-card__title"></div><div class="skaz-card__meta"></div></div>' +
+          '</div>');
+        html.find('.skaz-card__title').text(elem.title || elem.text || '');
+        html.find('.skaz-card__meta').html(info.map(function(part) {
+          return '<span>' + SkazUI.esc(part) + '</span>';
+        }).join('<span class="skaz-dot">●</span>'));
+        if (rank.likely && row === rank.best) {
+          html.addClass('skaz-card--match');
+          html.find('.skaz-card__body').append($('<div class="skaz-card__match"></div>')
+            .text(Lampa.Lang.translate('skaz_similar_best')));
+        }
+        if (elem.img) {
+          var art = elem.img;
+          if (art.charAt(0) === '/') art = (last_origin || Defined.localhost) + art.substring(1);
+          if (art.indexOf('/proxyimg') !== -1) art = account(art);
+          var thumb = html.find('.skaz-card__thumb');
+          var img = html.find('img')[0];
+          img.onload = function() {
+            thumb.addClass('skaz-card__thumb--loaded');
+          };
+          img.onerror = function() {};
+          img.src = art;
+          images.push(img);
+        }
+        html.on('hover:enter', function() {
+          ui_focus = '';
+          _this.uiLoading();
+          _this.request(elem.url);
+        }).on('hover:focus', function(e) {
+          last = e.target;
+          scroll.update($(e.target), true);
+        });
+        list.append(html);
+      });
+      ui.hero_box.empty();
+      ui.hero = null;
+      this.uiRows();
+      this.filter({
+        season: filter_find.season.map(function(s) {
+          return s.title;
+        }),
+        voice: filter_find.voice.map(function(b) {
+          return SkazUI.cleanName(b.title);
+        })
+      }, this.getChoice());
+      this.loading(false);
+      last = list.find('.skaz-card')[0] || false;
+      Lampa.Controller.enable('content');
+    };
+
     this.initialize = function() {
       var _this = this;
       this.loading(true);
+      this.uiHoliday();
       filter.onSearch = function(value) {
-		  
+
 		clarificationSearchAdd(value);
-		
+
         Lampa.Activity.replace({
           search: value,
           clarification: true,
@@ -342,7 +3520,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
         if (type == 'filter') {
           if (a.reset) {
 			  clarificationSearchDelete();
-			  
+
             _this.replaceChoice({
               season: 0,
               voice: 0,
@@ -358,7 +3536,8 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
             }, 10);
           } else {
             var url = filter_find[a.stype][b.index].url;
-            var choice = _this.getChoice();
+            var choice = safeChoice(_this.getChoice());
+            if (a.stype == 'season') _this.seasonMemory(SkazUI.seasonNumber(filter_find.season[b.index].title));
             if (a.stype == 'voice') {
               choice.voice_name = filter_find.voice[b.index].title;
               choice.voice_url = url;
@@ -371,8 +3550,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
           }
         } else if (type == 'sort') {
           Lampa.Select.close();
-          object.lampac_custom_select = a.source;
-          _this.changeBalanser(a.source);
+          _this.switchSource(a.source);
         }
       };
       if (filter.addButtonBack) filter.addButtonBack();
@@ -381,7 +3559,15 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
       files.appendFiles(scroll.render());
       files.appendHead(filter.render());
       scroll.minus(files.render().find('.explorer__files-head'));
-      scroll.body().append(Lampa.Template.get('lampac_content_loading'));
+      if (modern) {
+
+        files.render().find('.explorer__files-head').addClass('skaz-hidden-head').css('display', 'none');
+        scroll.minus(files.render().find('.explorer__files-head'));
+        this.uiCompactCard();
+        this.uiLoadingPanel();
+      } else {
+        scroll.body().append(Lampa.Template.get('lampac_content_loading'));
+      }
       Lampa.Controller.enable('content');
       this.loading(false);
 	  if(object.balanser){
@@ -390,7 +3576,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 		  sources[object.balanser] = {name: object.balanser};
 		  balanser = object.balanser;
 		  filter_sources = [];
-		  
+
 		  return network["native"](account(object.url.replace('rjson=','nojson=')), this.parse.bind(this), function(){
 			  files.render().find('.torrent-filter').remove();
 			  _this.empty();
@@ -398,19 +3584,31 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
             dataType: 'text',
 			headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
 		  });
-	  } 
-      this.externalids().then(function() {
-        return _this.createSource();
-      }).then(function(json) {
-        if (!balansers_with_search.find(function(b) {
-            return balanser.slice(0, b.length) == b;
-          })) {
-          filter.render().find('.filter--search').addClass('hide');
-        }
-        _this.search();
-      })["catch"](function(e) {
-        _this.noConnectToServer(e);
-      });
+	  }
+      var server_tries = 0;
+      var askServer = function() {
+        return _this.createSource().then(function(json) {
+          if (!arrFind(balansers_with_search, function(b) {
+              return balanser.slice(0, b.length) == b;
+            })) {
+            filter.render().find('.filter--search').addClass('hide');
+          }
+          _this.search();
+        })["catch"](function(e) {
+
+          var other = SkazUI.networkFail(e) && server_tries < serverPool.length - 1 ? nextServerUrl(Defined.localhost) : '';
+          if (other) {
+            server_tries++;
+            Defined.localhost = serverBase(other);
+            randomUrl = Defined.localhost;
+            return askServer();
+          }
+          _this.noConnectToServer(e);
+        });
+      };
+      pingReady.then(function() {
+        return _this.externalids();
+      }).then(askServer);
     };
     this.rch = function(json, noreset) {
       var _this2 = this;
@@ -458,7 +3656,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     };
     this.requestParams = function(url) {
       var query = [];
-      var card_source = object.movie.source || 'tmdb'; //Lampa.Storage.field('source')
+      var card_source = object.movie.source || 'tmdb';
       query.push('id=' + encodeURIComponent(object.movie.id));
       if (object.movie.imdb_id) query.push('imdb_id=' + (object.movie.imdb_id || ''));
       if (object.movie.kinopoisk_id) query.push('kinopoisk_id=' + (object.movie.kinopoisk_id || ''));
@@ -483,17 +3681,37 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
         return Lampa.Storage.get('online_balanser', filter_sources.length ? filter_sources[0] : '');
       }
     };
+
+    var acceptSource = function(key, title) {
+      if (!object.movie.name) return true;
+      return !SkazUI.isMovieOnlySource(key, title);
+    };
+
     this.startSource = function(json) {
+
+      var _self_src = this && this.sourcesCacheSave ? this : null;
       return new Promise(function(resolve, reject) {
         json.forEach(function(j) {
           var name = balanserName(j);
+          if (!acceptSource(name, j.name)) return;
           sources[name] = {
             url: j.url,
             name: j.name,
-            show: typeof j.show == 'undefined' ? true : j.show
+            show: typeof j.show == 'undefined' ? true : j.show,
+            voices: j.voices || (sources[name] && sources[name].voices) || 0
           };
+          syncBalanser(name);
         });
-        filter_sources = Lampa.Arrays.getKeys(sources);
+        filter_sources = sortSourcesByQuality(Lampa.Arrays.getKeys(sources), sources);
+        if (_self_src) _self_src.sourcesCacheSave(filter_sources.map(function(key) {
+          return {
+            key: key,
+            url: sources[key].url,
+            name: sources[key].name,
+            show: sources[key].show,
+            voices: sources[key].voices || 0
+          };
+        }));
         if (filter_sources.length) {
           var last_select_balanser = Lampa.Storage.cache('online_last_balanser', 3000, {});
           if (last_select_balanser[object.movie.id]) {
@@ -502,22 +3720,38 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
             balanser = Lampa.Storage.get('online_balanser', filter_sources[0]);
           }
           if (!sources[balanser]) balanser = filter_sources[0];
-          if (!sources[balanser].show && !object.lampac_custom_select) balanser = filter_sources[0];
+
+          var kept = last_select_balanser[object.movie.id] == balanser || (!life_early && !!SkazUI.knownQuality(balanser));
+          if (!sources[balanser].show && !object.lampac_custom_select && !kept) balanser = filter_sources[0];
           source = sources[balanser].url;
           Lampa.Storage.set('active_balanser', balanser);
+          if (_self_src) _self_src.sourcesLive();
           resolve(json);
         } else {
           reject();
         }
       });
     };
+    this.lifeEnough = function(lastb) {
+      var shown = filter_sources.filter(function(k) {
+        return sources[k] && sources[k].show;
+      });
+      if (!shown.length) return false;
+      var has4k = shown.some(function(k) {
+        return SkazUI.qualityRank(SkazUI.knownQuality(k)) >= SkazUI.qualityRank('4K') || qualityWeight(sources[k].name) >= 2160;
+      });
+      if (has4k) return true;
+      var picked = Lampa.Storage.cache('online_last_balanser', 3000, {})[object.movie.id];
+      return life_wait_times >= (picked && sources[picked] ? 6 : 3);
+    };
     this.lifeSource = function() {
       var _this3 = this;
       return new Promise(function(resolve, reject) {
         var url = _this3.requestParams(Defined.localhost + 'lifeevents?memkey=' + (_this3.memkey || ''));
         var red = false;
+        life_early = false;
         var gou = function gou(json, any) {
-          if (json.accsdb) return reject(json);
+          if (json.accsdb || SkazUI.serverDenial(json)) return reject(json);
           var last_balanser = _this3.getLastChoiceBalanser();
           if (!red) {
             var _filter = json.online.filter(function(c) {
@@ -537,32 +3771,39 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
           network.timeout(3000);
           network.silent(account(url), function(json) {
             life_wait_times++;
-            filter_sources = [];
-            sources = {};
+
             json.online.forEach(function(j) {
               var name = balanserName(j);
+              if (!acceptSource(name, j.name)) return;
               sources[name] = {
                 url: j.url,
                 name: j.name,
-                show: typeof j.show == 'undefined' ? true : j.show
+                show: typeof j.show == 'undefined' ? true : j.show,
+                voices: j.voices || (sources[name] && sources[name].voices) || 0
               };
+              syncBalanser(name);
             });
-            filter_sources = Lampa.Arrays.getKeys(sources);
+            filter_sources = sortSourcesByQuality(Lampa.Arrays.getKeys(sources), sources);
             filter.set('sort', filter_sources.map(function(e) {
               return {
-                title: sources[e].name,
+                title: sourceTitle(e),
                 source: e,
                 selected: e == balanser,
                 ghost: !sources[e].show
               };
             }));
             filter.chosen('sort', [sources[balanser] ? sources[balanser].name : balanser]);
+            _this3.uiLoadingProgress(json, life_wait_times);
             gou(json);
             var lastb = _this3.getLastChoiceBalanser();
             if (life_wait_times > 15 || json.ready) {
               filter.render().find('.lampac-balanser-loader').remove();
               gou(json, true);
             } else if (!red && sources[lastb] && sources[lastb].show) {
+              gou(json, true);
+              life_wait_timer = setTimeout(fin, 1000);
+            } else if (!red && _this3.lifeEnough(lastb)) {
+              life_early = true;
               gou(json, true);
               life_wait_timer = setTimeout(fin, 1000);
             } else {
@@ -588,7 +3829,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
         var url = _this4.requestParams(Defined.localhost + 'lite/events?life=true');
         network.timeout(15000);
         network.silent(account(url), function(json) {
-          if (json.accsdb) return reject(json);
+          if (json.accsdb || SkazUI.serverDenial(json)) return reject(json);
           if (json.life) {
 			_this4.memkey = json.memkey;
 			if (json.title) {
@@ -596,25 +3837,23 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
               if (object.movie.title) object.movie.title = json.title;
 			}
             filter.render().find('.filter--sort').append('<span class="lampac-balanser-loader" style="width: 1.2em; height: 1.2em; margin-top: 0; background: url(./img/loader.svg) no-repeat 50% 50%; background-size: contain; margin-left: 0.5em"></span>');
-            _this4.lifeSource().then(_this4.startSource).then(resolve)["catch"](reject);
+            _this4.lifeSource().then(function(json_life) {
+              return _this4.startSource(json_life);
+            }).then(resolve)["catch"](reject);
           } else {
             _this4.startSource(json).then(resolve)["catch"](reject);
           }
         }, reject, false, {
 			headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
-		  });      
+		  });
     });
     };
-    /**
-     * Подготовка
-     */
+
     this.create = function() {
       return this.render();
     };
-    /**
-     * Начать поиск
-     */
-    this.search = function() { //this.loading(true)
+
+    this.search = function() {
       this.filter({
         source: filter_sources
       }, this.getChoice());
@@ -624,12 +3863,51 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
       this.request(this.requestParams(source));
     };
     this.request = function(url) {
+      var _this = this;
+
+      var origin = String(url).match(/^(https?:\/\/[^\/]+)\//);
+      if (origin) last_origin = origin[1] + '/';
+      var cached = online_results_cache[url];
+      if (cached && (Date.now() - cached.time) < ONLINE_CACHE_TTL) {
+
+        ++request_gen;
+        this.uiWatchStop();
+        return this.parse(cached.text);
+      }
       number_of_requests++;
       if (number_of_requests < 10) {
-        network["native"](account(url), this.parse.bind(this), this.doesNotAnswer.bind(this), false, {
-          dataType: 'text',
-		  headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
-        });
+        this.uiWatch();
+
+        var gen = ++request_gen;
+        var done = function(answer) {
+          if (gen !== request_gen) return;
+          relay(network, answer, object.movie.title || object.movie.original_title, function(str) {
+            if (gen !== request_gen) return;
+            show(str);
+          });
+        };
+        var show = function(str) {
+          if (typeof str === 'string' && str.indexOf('videos__') !== -1) {
+            online_results_cache[url] = { time: Date.now(), text: str };
+          }
+          _this.parse(str);
+        };
+
+        var send = function(target, retry_left) {
+          var target_origin = serverBase(target);
+          if (target_origin) last_origin = target_origin;
+          network.timeout(SkazUI.REQUEST_TIMEOUT);
+          network["native"](account(target), done, function(er) {
+            if (gen !== request_gen) return;
+            var other = retry_left > 0 && SkazUI.networkFail(er) ? nextServerUrl(target) : '';
+            if (other) return send(other, retry_left - 1);
+            _this.doesNotAnswer(er);
+          }, false, {
+            dataType: 'text',
+            headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
+          });
+        };
+        send(url, 1);
         clearTimeout(number_of_requests_timer);
         number_of_requests_timer = setTimeout(function() {
           number_of_requests = 0;
@@ -671,7 +3949,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     };
     this.getFileUrl = function(file, call, waiting_rch) {
 	  var _this = this;
-	  
+
       if(Lampa.Storage.field('player') !== 'inner' && file.stream && Lampa.Platform.is('apple')){
 		  var newfile = Lampa.Arrays.clone(file);
 		  newfile.method = 'play';
@@ -680,11 +3958,14 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 	  }
       else if (file.method == 'play') call(file, {});
       else {
+        var pc = file.url ? fileurl_cache[file.url] : null;
+        if (pc && (Date.now() - pc.time) < FILEURL_TTL) { call(pc.json, pc.json); return; }
         Lampa.Loading.start(function() {
           Lampa.Loading.stop();
           Lampa.Controller.toggle('content');
           network.clear();
         });
+        network.timeout(SkazUI.REQUEST_TIMEOUT);
         network["native"](account(file.url), function(json) {
 			if(json.rch){
 				if(waiting_rch) {
@@ -695,13 +3976,14 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
 				else {
 					_this.rch(json,function(){
 						Lampa.Loading.stop();
-						
+
 						_this.getFileUrl(file, call, true);
 					});
 				}
 			}
 			else{
 				Lampa.Loading.stop();
+				if (file.url && json && !json.rch) fileurl_cache[file.url] = { time: Date.now(), json: json };
 				call(json, json);
 			}
         }, function() {
@@ -712,6 +3994,38 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
             });
       }
     };
+    this.prefetchFileUrl = function(file) {
+      if (prefetch_timer) { clearTimeout(prefetch_timer); prefetch_timer = null; }
+
+      if (balanser == 'alloha') return;
+      if (!file || !file.url || file.method == 'play') return;
+      if (Lampa.Platform.is('apple') && file.stream) return;
+      var url = file.url;
+      var c = fileurl_cache[url];
+      if (c && (Date.now() - c.time) < FILEURL_TTL) return;
+      if (fileurl_prefetching[url]) return;
+      prefetch_timer = setTimeout(function() {
+        prefetch_timer = null;
+        if (fileurl_prefetching[url]) return;
+        var c2 = fileurl_cache[url];
+        if (c2 && (Date.now() - c2.time) < FILEURL_TTL) return;
+        fileurl_prefetching[url] = true;
+        if (!prefetch_network) prefetch_network = new Network();
+        prefetch_network.silent(account(url), function(json) {
+          delete fileurl_prefetching[url];
+          if (json && !json.rch) fileurl_cache[url] = { time: Date.now(), json: json };
+        }, function() {
+          delete fileurl_prefetching[url];
+        }, false, {
+          headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
+        });
+      }, 350);
+    };
+    this.introSegments = function(seg) {
+      if (seg) return seg;
+      if (String(balanser || '').toLowerCase().indexOf('umbra') === 0) return { skip: [{ start: 0, end: 15 }] };
+      return seg;
+    };
     this.toPlayElement = function(file) {
       var play = {
         title: file.title,
@@ -719,7 +4033,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
         quality: file.qualitys,
         timeline: file.timeline,
         subtitles: file.subtitles,
-		segments: file.segments,
+		segments: this.introSegments(file.segments),
         callback: file.mark,
 		season: file.season,
 		episode: file.episode,
@@ -738,6 +4052,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
     this.setDefaultQuality = function(data) {
       if (Lampa.Arrays.getKeys(data.quality).length) {
         for (var q in data.quality) {
+          if (!Object.prototype.hasOwnProperty.call(data.quality, q) || typeof data.quality[q] !== 'string') continue;
           if (parseInt(q) == Lampa.Storage.field('video_quality_default')) {
             data.url = data.quality[q];
             this.orUrlReserve(data);
@@ -745,10 +4060,34 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
           if (data.quality[q].indexOf(" or ") !== -1)
             data.quality[q] = data.quality[q].split(" or ")[0];
         }
+
+        var want = parseInt(Lampa.Storage.get('skaz_quality', 'auto'), 10);
+        if (want) {
+          var best = 0;
+          var best_url = '';
+          for (var key in data.quality) {
+            if (!Object.prototype.hasOwnProperty.call(data.quality, key) || typeof data.quality[key] !== 'string') continue;
+            var value = parseInt(key, 10) || 0;
+            if (!value || value > want || value <= best) continue;
+            best = value;
+            best_url = data.quality[key];
+          }
+          if (best_url) {
+            data.url = best_url;
+            this.orUrlReserve(data);
+          }
+        }
       }
     };
-    this.display = function(videos) {
+    this.display = function(videos, filled) {
       var _this5 = this;
+      if (videos.length > 1 && videos.every(function(video) {
+          return video.season > 0 && video.episode > 0;
+        })) {
+        videos = videos.slice().sort(function(a, b) {
+          return a.season - b.season || a.episode - b.episode;
+        });
+      }
       this.draw(videos, {
         onEnter: function onEnter(item, html) {
           _this5.getFileUrl(item, function(json, json_call) {
@@ -758,7 +4097,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
               first.url = json.url;
               first.headers = json_call.headers || json.headers;
               first.quality = json_call.quality || item.qualitys;
-			  first.segments = json_call.segments || item.segments;
+			  first.segments = _this5.introSegments(json_call.segments || item.segments);
               first.hls_manifest_timeout = json_call.hls_manifest_timeout || json.hls_manifest_timeout;
               first.subtitles = json.subtitles;
 			  first.subtitles_call = json_call.subtitles_call || json.subtitles_call;
@@ -773,9 +4112,9 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
               _this5.setDefaultQuality(first);
               if (item.season) {
                 videos.forEach(function(elem) {
+                  if (elem == item) { playlist.push(first); return; }
                   var cell = _this5.toPlayElement(elem);
-                  if (elem == item) cell.url = json.url;
-                  else {
+                  {
                     if (elem.method == 'call') {
                       if (Lampa.Storage.field('player') !== 'inner') {
                         cell.url = elem.stream;
@@ -786,7 +4125,7 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
                             if (stream.url) {
                               cell.url = stream.url;
                               cell.quality = stream_json.quality || elem.qualitys;
-							  cell.segments = stream_json.segments || elem.segments;
+							  cell.segments = _this5.introSegments(stream_json.segments || elem.segments);
                               cell.subtitles = stream.subtitles;
                               _this5.orUrlReserve(cell);
                               _this5.setDefaultQuality(cell);
@@ -808,40 +4147,52 @@ window.rch_nws[hostkey].Registry = function RchRegistry(client, startConnection)
                   }
                   _this5.orUrlReserve(cell);
                   _this5.setDefaultQuality(cell);
+                  _markMedia(cell, true);
                   playlist.push(cell);
-                }); //Lampa.Player.playlist(playlist) 
+                });
               } else {
                 playlist.push(first);
               }
-              if (playlist.length > 1) first.playlist = playlist;
               if (first.url) {
                 var element = first;
-				element.iptv = true;
-				element.isonline = true;
+				_markMedia(element, !!item.season);
                 if (element.url && element.isonline) {
-  // online.js
-} 
+
+}
 else if (element.url) {
   if (false) {
     if (Platform.is('browser') && location.host.indexOf("127.0.0.1") !== -1) {
       Noty.show('Видео открыто в playerInner', {time: 3000});
-      $.get('http://online'+dd+'3.skaz.tv/player-inner/' + element.url);
+      $.get(skazProto+'online'+dd+'3.skaz.tv/player-inner/' + element.url);
       return;
     }
 
     Player.play(element);
-  } 
+  }
   else {
     if (true && Platform.is('browser') && location.host.indexOf("127.0.0.1") !== -1)
       Noty.show('Внешний плеер можно указать в init.conf (playerInner)', {time: 3000});
     Player.play(element);
   }
-}	
-                Lampa.Player.play(element);
+}
+                if (playlist.length > 1) {
+
+                  var extlist = playlist.slice();
+                  var _fi = extlist.indexOf(first);
+                  if (_fi !== -1) {
+                    var firstClone = {};
+                    for (var _k in first) { if (first.hasOwnProperty(_k) && _k !== 'playlist') firstClone[_k] = first[_k]; }
+                    extlist[_fi] = firstClone;
+                  }
+                  first.playlist = extlist;
+                }
+                _installSeriesRewindFix();
                 Lampa.Player.playlist(playlist);
+                Lampa.Player.play(element);
 				if(element.subtitles_call) _this5.loadSubtitles(element.subtitles_call)
                 item.mark();
                 _this5.updateBalanser(balanser);
+                Lampa.Storage.set('online_balanser', balanser);
               } else {
                 Lampa.Noty.show(Lampa.Lang.translate('lampac_nolink'));
               }
@@ -862,13 +4213,181 @@ else if (element.url) {
           return s.title;
         }),
         voice: filter_find.voice.map(function(b) {
-          return b.title;
+          return SkazUI.cleanName(b.title);
         })
       }, this.getChoice());
+      if (!filled) this.fillFromVoices(videos);
+    };
+    this.fillFromVoices = function(videos) {
+      var _this = this;
+      if (!object.movie.name || Lampa.Storage.get('skaz_voice_fill', true) === false) return;
+      if (!videos.length) return;
+      var season = videos[0].season;
+      if (!(season > 0) || !videos.every(function(v) {
+          return v.season == season && v.episode > 0;
+        })) return;
+      var gen = request_gen;
+      var alive = function() {
+        return gen === request_gen;
+      };
+      this.getEpisodes(season, function(episodes) {
+        if (!alive()) return;
+        var today = new Date();
+        var have = {};
+        videos.forEach(function(v) {
+          have[v.episode] = true;
+        });
+        var missing = {};
+        var missing_count = 0;
+        episodes.forEach(function(e) {
+          if (!e.episode_number || have[e.episode_number] || !e.air_date) return;
+          if (new Date((e.air_date + '').replace(/-/g, '/')) > today) return;
+          missing[e.episode_number] = true;
+          missing_count++;
+        });
+        if (!missing_count) return;
+        var choice = _this.getChoice();
+        var voice_now = choice.voice_name || (filter_find.voice[choice.voice] || {}).title || '';
+        var found = [];
+
+        var fetchText = function(url, call) {
+          var cached = online_results_cache[url];
+          if (cached && (Date.now() - cached.time) < ONLINE_CACHE_TTL) return call(cached.text);
+          fill_network.timeout(SkazUI.REQUEST_TIMEOUT);
+          fill_network.silent(account(url), function(str) {
+            if (!alive()) return;
+            if (typeof str === 'string' && str.indexOf('videos__') !== -1) {
+              online_results_cache[url] = { time: Date.now(), text: str };
+              call(str);
+            } else call('');
+          }, function() {
+            if (alive()) call('');
+          }, false, {
+            dataType: 'text',
+            headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
+          });
+        };
+        var take = function(str, label) {
+          _this.parseJsonDate(str, '.videos__item').forEach(function(item) {
+            if (!missing[item.episode] || item.season != season) return;
+            if (item.method != 'play' && item.method != 'call') return;
+            delete missing[item.episode];
+            missing_count--;
+            item.__alt_voice = label;
+            found.push(item);
+          });
+        };
+        var finish = function() {
+          if (alive() && found.length) _this.display(videos.concat(found), true);
+        };
+
+        var voiceKey = function(text) {
+          return SkazUI.cleanName(SkazUI.techStrip(String(text || ''))).toLowerCase().replace(/[^a-zа-яё0-9]/g, '');
+        };
+        var sameVoice = function(a, b) {
+          a = voiceKey(a);
+          b = voiceKey(b);
+          return a.length > 2 && b.length > 2 && (a.indexOf(b) === 0 || b.indexOf(a) === 0);
+        };
+        var fromSources = function() {
+          var names = sourceKeys().filter(function(name) {
+            return name !== balanser && sources[name] && sources[name].url && sources[name].show &&
+              _this.sourceState(name) != 'empty' && SkazUI.MOVIE_ONLY.indexOf(name) == -1;
+          }).slice(0, FILL_SOURCES_MAX);
+          var spare = [];
+          var next = function() {
+            if (!alive()) return;
+            if (!missing_count || !names.length) {
+              spare.forEach(function(fn) {
+                if (missing_count) fn();
+              });
+              return finish();
+            }
+            var name = names.shift();
+            var src_name = (sources[name].name || name).split(' ')[0];
+            var step = function(str, depth) {
+              if (!str) return next();
+              var items = _this.parseJsonDate(str, '.videos__item');
+              var buttons = _this.parseJsonDate(str, '.videos__button');
+              var season_link = arrFind(items.concat(buttons), function(x) {
+                return x.url && !x.similar && (x.method == 'link' || !x.method) && SkazUI.isSeasonLabel(x.text) &&
+                  SkazUI.seasonNumber(x.text) == season && !x.active;
+              });
+              var has_eps = items.some(function(x) {
+                return (x.method == 'play' || x.method == 'call') && x.season == season;
+              });
+              if (!has_eps) {
+                if (season_link && depth < 3) return fetchText(season_link.url, function(next_str) {
+                  step(next_str, depth + 1);
+                });
+                return next();
+              }
+              var voices = buttons.filter(function(x) {
+                return x.url && !SkazUI.isSeasonLabel(x.text);
+              });
+              var takeHere = function(text, list) {
+                var active = arrFind(list, function(x) {
+                  return x.active;
+                });
+                var label = SkazUI.cleanName((active && active.text) || '');
+                take(text, (label ? label + ' · ' : '') + src_name);
+              };
+              var same = voice_now ? arrFind(voices, function(x) {
+                return sameVoice(x.text, voice_now);
+              }) : null;
+              var later = function() {
+                takeHere(str, voices);
+              };
+              if (same && same.active) {
+                later();
+                return next();
+              }
+              spare.push(later);
+              if (same) return fetchText(same.url, function(same_str) {
+                if (same_str) takeHere(same_str, _this.parseJsonDate(same_str, '.videos__button'));
+                next();
+              });
+              next();
+            };
+            fetchText(_this.requestParams(sources[name].url), function(str) {
+              step(str, 0);
+            });
+          };
+          next();
+        };
+
+        var current = choice.voice;
+        var voices = filter_find.voice.filter(function(v, i) {
+          return i !== current && v.url;
+        }).slice(0, FILL_VOICES_MAX);
+        var vi = 0;
+        var running = 0;
+        var voices_done = false;
+        var pump = function() {
+          if (!alive() || voices_done) return;
+          while (running < 3 && missing_count > 0 && vi < voices.length) (function(voice) {
+            running++;
+            fetchText(voice.url, function(str) {
+              running--;
+              if (str) take(str, voice.title);
+              pump();
+            });
+          })(voices[vi++]);
+          if (running || voices_done) return;
+          voices_done = true;
+          if (missing_count > 0) fromSources();
+          else finish();
+        };
+        pump();
+      });
     };
 	this.loadSubtitles = function(link){
+		if (!link) return;
 		network.silent(account(link), function(subs){
-			Lampa.Player.subtitles(subs)
+			if (!subs || !Lampa.Player || !Lampa.Player.subtitles) return;
+			try {
+				Lampa.Player.subtitles(subs)
+			} catch (e) {}
 		}, function() {},false, {
 			headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
 		  })
@@ -880,16 +4399,53 @@ else if (element.url) {
       try {
         var items = this.parseJsonDate(str, '.videos__item');
         var buttons = this.parseJsonDate(str, '.videos__button');
-        if (items.length == 1 && items[0].method == 'link' && !items[0].similar) {
-          filter_find.season = items.map(function(s) {
+
+        var season_buttons = buttons.filter(function(b) {
+          return SkazUI.isSeasonLabel(b.text);
+        });
+        if (season_buttons.length > 1) {
+          filter_find.season = season_buttons.map(function(b) {
             return {
-              title: s.text,
-              url: s.url
+              title: b.text,
+              url: b.url
             };
           });
-          this.replaceChoice({
-            season: 0
+          var active_season = arrFind(season_buttons, function(b) {
+            return b.active;
           });
+          if (active_season) {
+            this.replaceChoice({
+              season: season_buttons.indexOf(active_season)
+            });
+          }
+          buttons = buttons.filter(function(b) {
+            return !SkazUI.isSeasonLabel(b.text);
+          });
+          if (!season_pinned) {
+
+            season_pinned = true;
+            var wanted_season = this.seasonIndexByMemory();
+            if (wanted_season >= 0 && season_buttons[wanted_season] && !season_buttons[wanted_season].active) {
+              this.replaceChoice({
+                season: wanted_season
+              });
+              return this.request(season_buttons[wanted_season].url);
+            }
+          }
+        }
+        if (items.length == 1 && items[0].method == 'link' && !items[0].similar) {
+
+          if (filter_find.season.length < 2) {
+            filter_find.season = items.map(function(s) {
+              return {
+                title: s.text,
+                url: s.url
+              };
+            });
+            this.replaceChoice({
+              season: 0
+            });
+          }
           this.request(items[0].url);
         } else {
           this.activity.loader(false);
@@ -909,32 +4465,48 @@ else if (element.url) {
               });
               var select_voice_url = this.getChoice(balanser).voice_url;
               var select_voice_name = this.getChoice(balanser).voice_name;
-              var find_voice_url = buttons.find(function(v) {
+              var find_voice_url = arrFind(buttons, function(v) {
                 return v.url == select_voice_url;
               });
-              var find_voice_name = buttons.find(function(v) {
-                return v.text == select_voice_name;
+              var find_voice_name = arrFind(buttons, function(v) {
+                if (v.text == select_voice_name) return true;
+                if (select_voice_name && select_voice_name.slice(-3) === '...') {
+                  return v.text.indexOf(select_voice_name.slice(0, -3)) === 0;
+                }
+                return false;
               });
-              var find_voice_active = buttons.find(function(v) {
+              var find_voice_active = arrFind(buttons, function(v) {
                 return v.active;
-              }); ////console.log('b',buttons)
-              ////console.log('u',find_voice_url)
-              ////console.log('n',find_voice_name)
-              ////console.log('a',find_voice_active)
+              });
+
+              var pref_kind = Lampa.Storage.get('skaz_voice_pref', '');
+              var find_voice_pref = false;
+              if (modern && pref_kind && !find_voice_url && !find_voice_name && Lampa.Storage.get('skaz_voice_auto', true) !== false) {
+                find_voice_pref = arrFind(buttons, function(v) {
+                  return SkazUI.voiceKind(v.text) == pref_kind;
+                });
+              }
+
               if (find_voice_url && !find_voice_url.active) {
-                //console.log('Lampac', 'go to voice', find_voice_url);
+
                 this.replaceChoice({
                   voice: buttons.indexOf(find_voice_url),
                   voice_name: find_voice_url.text
                 });
                 this.request(find_voice_url.url);
               } else if (find_voice_name && !find_voice_name.active) {
-                //console.log('Lampac', 'go to voice', find_voice_name);
+
                 this.replaceChoice({
                   voice: buttons.indexOf(find_voice_name),
                   voice_name: find_voice_name.text
                 });
                 this.request(find_voice_name.url);
+              } else if (find_voice_pref && !find_voice_pref.active) {
+                this.replaceChoice({
+                  voice: buttons.indexOf(find_voice_pref),
+                  voice_name: find_voice_pref.text
+                });
+                this.request(find_voice_pref.url);
               } else {
                 if (find_voice_active) {
                   this.replaceChoice({
@@ -956,7 +4528,7 @@ else if (element.url) {
             if (similar.length) {
               this.similars(similar);
               this.activity.loader(false);
-            } else { //this.activity.loader(true)
+            } else {
               filter_find.season = items.map(function(s) {
                 return {
                   title: s.text,
@@ -964,9 +4536,20 @@ else if (element.url) {
                 };
               });
               var select_season = this.getChoice(balanser).season;
+              if (!season_pinned) {
+
+                season_pinned = true;
+                var remembered = this.seasonIndexByMemory();
+                if (remembered >= 0 && remembered !== select_season) {
+                  select_season = remembered;
+                  this.replaceChoice({
+                    season: remembered
+                  });
+                }
+              }
               var season = filter_find.season[select_season];
               if (!season) season = filter_find.season[0];
-              //console.log('Lampac', 'go to season', season);
+
               this.request(season.url);
             }
           } else {
@@ -974,12 +4557,13 @@ else if (element.url) {
           }
         }
       } catch (e) {
-        //console.log('Lampac', 'error', e.stack);
+
         this.doesNotAnswer(e);
       }
     };
     this.similars = function(json) {
       var _this6 = this;
+      if (modern) return this.uiSimilars(json);
       scroll.clear();
       json.forEach(function(elem) {
         elem.title = elem.text;
@@ -999,7 +4583,7 @@ else if (element.url) {
 
 		  if (elem.img !== undefined) {
 		    if (elem.img.charAt(0) === '/')
-		      elem.img = Defined.localhost + elem.img.substring(1);
+		      elem.img = (last_origin || Defined.localhost) + elem.img.substring(1);
 		    if (elem.img.indexOf('/proxyimg') !== -1)
 		      elem.img = account(elem.img);
 		  }
@@ -1020,11 +4604,30 @@ else if (element.url) {
           return s.title;
         }),
         voice: filter_find.voice.map(function(b) {
-          return b.title;
+          return SkazUI.cleanName(b.title);
         })
       }, this.getChoice());
       Lampa.Controller.enable('content');
     };
+
+    this.seasonMemory = function(number) {
+      var all = Lampa.Storage.cache('z01_season_last', 3000, {});
+      if (number === undefined) return all[object.movie.id];
+      if (!number) return;
+      all[object.movie.id] = number;
+      Lampa.Storage.set('z01_season_last', all);
+    };
+
+    this.seasonIndexByMemory = function() {
+      var wanted = this.seasonMemory();
+      if (!wanted) return -1;
+      var list = filter_find.season || [];
+      for (var i = 0; i < list.length; i++) {
+        if (SkazUI.seasonNumber(list[i].title) == wanted) return i;
+      }
+      return -1;
+    };
+
     this.getChoice = function(for_balanser) {
       var data = Lampa.Storage.cache('online_choice_' + (for_balanser || balanser), 3000, {});
       var save = data[object.movie.id] || {};
@@ -1037,6 +4640,11 @@ else if (element.url) {
         movie_view: ''
       });
       return save;
+    };
+    var safeChoice = function(c) {
+      if (!c || typeof c !== 'object') c = {};
+      if (!c.episodes_view || typeof c.episodes_view !== 'object') c.episodes_view = {};
+      return c;
     };
     this.saveChoice = function(choice, for_balanser) {
       var data = Lampa.Storage.cache('online_choice_' + (for_balanser || balanser), 3000, {});
@@ -1057,22 +4665,22 @@ else if (element.url) {
       });
       images = [];
     };
-    /**
-     * Очистить список файлов
-     */
+
     this.reset = function() {
       last = false;
       clearInterval(balanser_timer);
       network.clear();
       this.clearImages();
+      if (modern && ui.root) {
+        ui.list.empty().append(this.uiSkeleton(4));
+        return;
+      }
       scroll.render().find('.empty').remove();
       scroll.clear();
       scroll.reset();
       scroll.body().append(Lampa.Template.get('lampac_content_loading'));
     };
-    /**
-     * Загрузка
-     */
+
     this.loading = function(status) {
       if (status) this.activity.loader(true);
       else {
@@ -1080,9 +4688,7 @@ else if (element.url) {
         this.activity.toggle();
       }
     };
-    /**
-     * Построить фильтр
-     */
+
     this.filter = function(filter_items, choice) {
       var _this7 = this;
       var select = [];
@@ -1116,7 +4722,7 @@ else if (element.url) {
       filter.set('filter', select);
       filter.set('sort', filter_sources.map(function(e) {
         return {
-          title: sources[e].name,
+          title: sourceTitle(e),
           source: e,
           selected: e == balanser,
           ghost: !sources[e].show
@@ -1124,9 +4730,7 @@ else if (element.url) {
       }));
       this.selected(filter_items);
     };
-    /**
-     * Показать что выбрано в фильтре
-     */
+
     this.selected = function(filter_items) {
       var need = this.getChoice(),
         select = [];
@@ -1142,17 +4746,19 @@ else if (element.url) {
         }
       }
       filter.chosen('filter', select);
-      filter.chosen('sort', [sources[balanser].name]);
+      filter.chosen('sort', [sources[balanser] ? sources[balanser].name : balanser]);
     };
     this.getEpisodes = function(season, call) {
       var episodes = [];
 	  var tmdb_id = object.movie.id;
-	  if (['cub', 'tmdb'].indexOf(object.movie.source || 'tmdb') == -1) 
+	  if (['cub', 'tmdb'].indexOf(object.movie.source || 'tmdb') == -1)
         tmdb_id = object.movie.tmdb_id;
       if (typeof tmdb_id == 'number' && object.movie.name) {
+		  var ckey = tmdb_id + ':' + season;
+		  if (episodes_cache[ckey]) { call(episodes_cache[ckey]); return; }
 		  Lampa.Api.sources.tmdb.get('tv/' + tmdb_id + '/season/' + season, {}, function(data){
 			  episodes = data.episodes || [];
-			  
+			  episodes_cache[ckey] = episodes;
 			  call(episodes);
 		  }, function(){
 			  call(episodes);
@@ -1172,6 +4778,7 @@ else if (element.url) {
       }
     };
     this.updateWatched = function() {
+      if (modern) return;
       var watched = this.watched();
       var body = scroll.body().find('.online-prestige-watched .online-prestige-watched__body').empty();
       if (watched) {
@@ -1185,25 +4792,24 @@ else if (element.url) {
         });
       } else body.append('<span>' + Lampa.Lang.translate('lampac_no_watch_history') + '</span>');
     };
-    /**
-     * Отрисовка файлов
-     */
+
     this.draw = function(items) {
       var _this8 = this;
       var params = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {};
       if (!items.length) return this.empty();
+      if (modern) return this.uiDraw(items, params);
       scroll.clear();
       if(!object.balanser)scroll.append(Lampa.Template.get('lampac_prestige_watched', {}));
       this.updateWatched();
       this.getEpisodes(items[0].season, function(episodes) {
         var viewed = Lampa.Storage.cache('online_view', 5000, []);
         var serial = object.movie.name ? true : false;
-        var choice = _this8.getChoice();
+        var choice = safeChoice(_this8.getChoice());
         var fully = window.innerWidth > 480;
         var scroll_to_element = false;
         var scroll_to_mark = false;
         items.forEach(function(element, index) {
-          var episode = serial && episodes.length && !params.similars ? episodes.find(function(e) {
+          var episode = serial && episodes.length && !params.similars ? arrFind(episodes, function(e) {
             return e.episode_number == element.episode;
           }) : false;
           var episode_num = element.episode || index + 1;
@@ -1219,8 +4825,8 @@ else if (element.url) {
             quality: '',
             time: Lampa.Utils.secondsToTime((episode ? episode.runtime : object.movie.runtime) * 60, true)
           });
-          var hash_timeline = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ':' : '', element.episode, object.movie.original_title].join('') : object.movie.original_title);
-          var hash_behold = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ':' : '', element.episode, object.movie.original_title, element.voice_name].join('') : object.movie.original_title + element.voice_name);
+          var hash_timeline = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ':' : '', element.episode, object.movie.original_title].join('') : serial ? [object.movie.original_title, ':', episode_num].join('') : object.movie.original_title);
+          var hash_behold = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ':' : '', element.episode, object.movie.original_title, element.voice_name].join('') : serial ? [object.movie.original_title, ':', episode_num, element.voice_name].join('') : object.movie.original_title + element.voice_name);
           var data = {
             hash_timeline: hash_timeline,
             hash_behold: hash_behold
@@ -1231,15 +4837,15 @@ else if (element.url) {
             element.translate_voice = element.voice_name;
           }
           if (element.text && !episode) element.title = element.text;
-          element.timeline = Lampa.Timeline.view(hash_timeline);
+          element.timeline = Lampa.Timeline.view(hash_timeline, Lampa.Timeline.link ? Lampa.Timeline.link(object.movie, element.season, element.episode) : null);
           if (episode) {
             element.title = episode.name;
             if (element.info.length < 30 && episode.vote_average) info.push(Lampa.Template.get('lampac_prestige_rate', {
               rate: parseFloat(episode.vote_average + '').toFixed(1)
             }, true));
-            if (episode.air_date && fully) info.push(Lampa.Utils.parseTime(episode.air_date).full);
+            if (episode.air_date && fully) info.push(SkazUI.dateFull(episode.air_date));
           } else if (object.movie.release_date && fully) {
-            info.push(Lampa.Utils.parseTime(object.movie.release_date).full);
+            info.push(SkazUI.dateFull(object.movie.release_date));
           }
           if (!serial && object.movie.tagline && element.info.length < 30) info.push(object.movie.tagline);
           if (element.info) info.push(element.info);
@@ -1288,7 +4894,7 @@ else if (element.url) {
                 html.find('.online-prestige__img').append('<div class="online-prestige__viewed">' + Lampa.Template.get('icon_viewed', {}, true) + '</div>');
               }
             }
-            choice = _this8.getChoice();
+            choice = safeChoice(_this8.getChoice());
             if (!serial) {
               choice.movie_view = hash_behold;
             } else {
@@ -1327,6 +4933,7 @@ else if (element.url) {
           }).on('hover:focus', function(e) {
             last = e.target;
             if (params.onFocus) params.onFocus(element, html, data);
+            _this8.prefetchFileUrl(element);
             scroll.update($(e.target), true);
           });
           if (params.onRender) params.onRender(element, html, data);
@@ -1356,7 +4963,7 @@ else if (element.url) {
             if (episode.vote_average) info.push(Lampa.Template.get('lampac_prestige_rate', {
               rate: parseFloat(episode.vote_average + '').toFixed(1)
             }, true));
-            if (episode.air_date) info.push(Lampa.Utils.parseTime(episode.air_date).full);
+            if (episode.air_date) info.push(SkazUI.dateFull(episode.air_date));
             var air = new Date((episode.air_date + '').replace(/-/g, '/'));
             var now = Date.now();
             var day = Math.round((air.getTime() - now) / (24 * 60 * 60 * 1000));
@@ -1372,7 +4979,7 @@ else if (element.url) {
             var loader = html.find('.online-prestige__loader');
             var image = html.find('.online-prestige__img');
             var season = items[0] ? items[0].season : 1;
-            html.find('.online-prestige__timeline').append(Lampa.Timeline.render(Lampa.Timeline.view(Lampa.Utils.hash([season, episode.episode_number, object.movie.original_title].join('')))));
+            html.find('.online-prestige__timeline').append(Lampa.Timeline.render(Lampa.Timeline.view(Lampa.Utils.hash([season, season > 10 ? ':' : '', episode.episode_number, object.movie.original_title].join('')), Lampa.Timeline.link ? Lampa.Timeline.link(object.movie, season, episode.episode_number) : null)));
             var img = html.find('img')[0];
             if (episode.still_path) {
               img.onerror = function() {
@@ -1403,12 +5010,31 @@ else if (element.url) {
           last = scroll_to_mark[0];
         }
         Lampa.Controller.enable('content');
+
+        if (object.lampac_continue_episode) {
+          var target_ep = object.lampac_continue_episode;
+          delete object.lampac_continue_episode;
+
+          var target_item = arrFind(items, function(el) {
+            return el.episode == target_ep;
+          });
+
+          if (target_item) {
+            setTimeout(function() {
+              var target_html = scroll.body().find('.online-prestige--full').eq(items.indexOf(target_item));
+              if (target_html.length) {
+                last = target_html[0];
+                scroll.update(target_html, true);
+                target_html.trigger('hover:enter');
+              }
+            }, 300);
+          }
+        }
       });
     };
-    /**
-     * Меню
-     */
+
     this.contextMenu = function(params) {
+      var _self = this;
       params.html.on('hover:long', function() {
         function show(extra) {
           var enabled = Lampa.Controller.enabled().name;
@@ -1441,6 +5067,12 @@ else if (element.url) {
             title: Lampa.Lang.translate('torrent_parser_label_cancel_title'),
             unmark: true
           });
+          if (params.element && params.element.episode) {
+            menu.push({
+              title: Lampa.Lang.translate('skaz_mark_before'),
+              markbefore: true
+            });
+          }
           menu.push({
             title: Lampa.Lang.translate('time_reset'),
             timeclear: true
@@ -1463,6 +5095,12 @@ else if (element.url) {
               subscribe: true
             });
           }
+          if (modern) {
+            menu.push({
+              title: Lampa.Lang.translate('skaz_clarify'),
+              clarify: true
+            });
+          }
           menu.push({
             title: Lampa.Lang.translate('lampac_clear_all_marks'),
             clearallmark: true
@@ -1480,7 +5118,9 @@ else if (element.url) {
             onSelect: function onSelect(a) {
               if (a.mark) params.element.mark();
               if (a.unmark) params.element.unmark();
+              if (a.markbefore) _self.markUpTo(params.element);
               if (a.timeclear) params.element.timeclear();
+              if (a.clarify) _self.uiSearch();
               if (a.clearallmark) params.onClearAllMark();
               if (a.timeclearall) params.onClearAllTime();
               if (window.lampac_online_context_menu)
@@ -1494,6 +5134,7 @@ else if (element.url) {
                 if (extra.quality) {
                   var qual = [];
                   for (var i in extra.quality) {
+                    if (!Object.prototype.hasOwnProperty.call(extra.quality, i) || typeof extra.quality[i] !== 'string') continue;
                     qual.push({
                       title: i,
                       file: extra.quality[i]
@@ -1541,10 +5182,62 @@ else if (element.url) {
         if (Lampa.Helper) Lampa.Helper.show('online_file', Lampa.Lang.translate('helper_online_file'), params.html);
       });
     };
-    /**
-     * Показать пустой результат
-     */
+
+    this.uiRecoveryActions = function(extra) {
+      var _this = this;
+      var actions = [];
+      var next = this.nextSource();
+      if (next && !object.balanser) {
+        actions.push({
+          title: Lampa.Lang.translate('skaz_try_source').replace('{name}', sources[next].name || next),
+          icon: SkazUI.icon.play,
+          handler: function() {
+            _this.switchSource(next);
+          }
+        });
+      }
+      if (!object.balanser && sourceKeys().length > 1) {
+        actions.push({
+          title: Lampa.Lang.translate('skaz_all_sources'),
+          icon: SkazUI.icon.chevron,
+          handler: function() {
+            _this.uiSourceMenu();
+          }
+        });
+      }
+      actions.push({
+        title: Lampa.Lang.translate('skaz_retry'),
+        icon: SkazUI.icon.refresh,
+        handler: function() {
+
+          online_results_cache = {};
+          ui_focus = '';
+          _this.uiLoading();
+          _this.find();
+        }
+      });
+      actions.push({
+        title: Lampa.Lang.translate('skaz_clarify'),
+        icon: SkazUI.icon.search,
+        handler: function() {
+          _this.uiSearch();
+        }
+      });
+      return actions;
+    };
+
     this.empty = function() {
+      if (modern) {
+        this.probeSave(balanser, 'empty', 0);
+
+        this.probeBackground();
+        this.uiNote({
+          title: Lampa.Lang.translate('empty_title_two'),
+          text: Lampa.Lang.translate('skaz_empty_text').replace('{name}', (sources[balanser] && sources[balanser].name) || balanser || ''),
+          actions: this.uiRecoveryActions()
+        });
+        return;
+      }
       var html = Lampa.Template.get('lampac_does_not_answer', {});
       html.find('.online-empty__buttons').remove();
       html.find('.online-empty__title').text(Lampa.Lang.translate('empty_title_two'));
@@ -1554,23 +5247,91 @@ else if (element.url) {
       this.loading(false);
     };
     this.noConnectToServer = function(er) {
+      if (modern) {
+        var denial = SkazUI.serverDenial(er);
+        var needLogin = !!denial && !SkazUI.loggedIn();
+        this.uiNote({
+          qr: (denial && !needLogin) ? denial.link : '',
+          title: Lampa.Lang.translate(needLogin ? 'skaz_need_login' : denial ? 'skaz_no_access' : 'title_error'),
+          text: needLogin ? Lampa.Lang.translate('skaz_need_login_text') : denial ? denial.msg : Lampa.Lang.translate('skaz_no_server'),
+          actions: (denial ? SkazUI.denialActions(needLogin) : []).concat([{
+            title: Lampa.Lang.translate('skaz_retry'),
+            icon: SkazUI.icon.refresh,
+            handler: function() {
+              Lampa.Activity.replace();
+            }
+          }])
+        });
+        SkazUI.maybeActivate(er, denial);
+        return;
+      }
       var html = Lampa.Template.get('lampac_does_not_answer', {});
       html.find('.online-empty__buttons').remove();
       html.find('.online-empty__title').text(Lampa.Lang.translate('title_error'));
-      html.find('.online-empty__time').html(er && er.accsdb ? er.msg : Lampa.Lang.translate('lampac_does_not_answer_text').replace('{balanser}', balanser[balanser].name));
+      html.find('.online-empty__time').html(er && er.accsdb ? er.msg : Lampa.Lang.translate('lampac_does_not_answer_text').replace('{balanser}', sources[balanser] ? sources[balanser].name : balanser));
       scroll.clear();
       scroll.append(html);
       this.loading(false);
     };
     this.doesNotAnswer = function(er) {
       var _this9 = this;
+      if (modern) {
+
+        if (!SkazUI.serverDenial(er) && !(er && er.timeout)) this.probeSave(balanser, 'empty', 0);
+        ui_tried[balanser] = true;
+        clearInterval(balanser_timer);
+
+        var denial = SkazUI.serverDenial(er);
+        var auto = Lampa.Storage.get('skaz_auto_switch', true) !== false && !object.balanser && !denial;
+        var next = auto ? this.nextSource() : '';
+        var tic = er && er.accsdb ? 10 : 6;
+        var needLogin = !!denial && !SkazUI.loggedIn();
+        var note = this.uiNote({
+          qr: (denial && !needLogin) ? denial.link : '',
+          title: needLogin ? Lampa.Lang.translate('skaz_need_login') : denial ? Lampa.Lang.translate('skaz_no_access') : Lampa.Lang.translate(er && er.timeout ? 'skaz_timeout_title' : 'skaz_empty_title'),
+          text: needLogin ? Lampa.Lang.translate('skaz_need_login_text') : denial ? denial.msg : next ?
+            Lampa.Lang.translate('skaz_auto_switch_text').replace('{name}', sources[next].name || next).replace('{sec}', '<span class="skaz-note__timer">' + tic + '</span>') :
+            Lampa.Lang.translate(er && er.timeout ? 'skaz_timeout_text' : 'skaz_empty_text').replace('{name}', (sources[balanser] && sources[balanser].name) || balanser || ''),
+          actions: denial ? SkazUI.denialActions(needLogin).concat([{
+            title: Lampa.Lang.translate('skaz_retry'),
+            icon: SkazUI.icon.refresh,
+            handler: function() {
+              Lampa.Activity.replace();
+            }
+          }]) : this.uiRecoveryActions()
+        });
+        SkazUI.maybeActivate(er, denial);
+        if (next) {
+          balanser_timer = setInterval(function() {
+            tic--;
+            note.find('.skaz-note__timer').text(tic);
+            if (tic <= 0) {
+              clearInterval(balanser_timer);
+              if (Lampa.Activity.active().activity == _this9.activity) _this9.switchSource(next);
+            }
+          }, 1000);
+        }
+        return;
+      }
       this.reset();
+
+      if (filter_sources && filter_sources.length) {
+        filter.set('sort', filter_sources.map(function(e) {
+          return {
+            title: sourceTitle(e),
+            source: e,
+            selected: e == balanser,
+            ghost: sources[e] ? !sources[e].show : false
+          };
+        }));
+      }
       var html = Lampa.Template.get('lampac_does_not_answer', {
         balanser: balanser
       });
       if(er && er.accsdb) html.find('.online-empty__title').html(er.msg);
-	  
+
       var tic = er && er.accsdb ? 10 : 5;
+      var resume_hold = !!(object.lampac_resume_source && object.lampac_resume_source == balanser);
       html.find('.cancel').on('hover:enter', function() {
         clearInterval(balanser_timer);
       });
@@ -1578,9 +5339,11 @@ else if (element.url) {
         clearInterval(balanser_timer);
         filter.render().find('.filter--sort').trigger('hover:enter');
       });
+      if (resume_hold) html.find('.online-empty__time').text(Lampa.Lang.translate('skaz_resume_ask'));
       scroll.clear();
       scroll.append(html);
       this.loading(false);
+      if (resume_hold) return;
       balanser_timer = setInterval(function() {
         tic--;
         html.find('.timeout').text(tic);
@@ -1591,7 +5354,16 @@ else if (element.url) {
           var next = keys[indx + 1];
           if (!next) next = keys[0];
           balanser = next;
-          if (Lampa.Activity.active().activity == _this9.activity) _this9.changeBalanser(balanser);
+          if (Lampa.Activity.active().activity == _this9.activity) {
+            var keep_map = Lampa.Storage.cache('online_last_balanser', 3000, {});
+            var keep = keep_map[object.movie.id];
+            _this9.changeBalanser(balanser);
+            if (keep) {
+              var after = Lampa.Storage.cache('online_last_balanser', 3000, {});
+              after[object.movie.id] = keep;
+              Lampa.Storage.set('online_last_balanser', after);
+            }
+          }
         }
       }, 1000);
     };
@@ -1602,10 +5374,9 @@ else if (element.url) {
       });
       return last_episode;
     };
-    /**
-     * Начать навигацию по файлам
-     */
+
     this.start = function() {
+      var _this = this;
       if (Lampa.Activity.active().activity !== this.activity) return;
       if (!initialized) {
         initialized = true;
@@ -1623,14 +5394,28 @@ else if (element.url) {
         up: function up() {
           if (Navigator.canmove('up')) {
             Navigator.move('up');
-          } else Lampa.Controller.toggle('head');
+            return;
+          }
+
+          if (modern && _this.uiUpFallback()) return;
+          Lampa.Controller.toggle('head');
         },
         down: function down() {
-          Navigator.move('down');
+
+          if (modern && !ui_open && ui_items.length > 1 && _this.uiToolbarFocused()) {
+            if (_this.uiGoToItem(_this.uiPickResume(ui_items))) return;
+          }
+          if (Navigator.canmove('down')) {
+            Navigator.move('down');
+            return;
+          }
+          if (modern && _this.uiHeroFocused()) _this.uiToolbarFocus();
         },
         right: function right() {
           if (Navigator.canmove('right')) Navigator.move('right');
-          else filter.show(Lampa.Lang.translate('title_filter'), 'filter');
+          else if (!modern) filter.show(Lampa.Lang.translate('title_filter'), 'filter');
+
+          else _this.uiToolbarFocus();
         },
         left: function left() {
           if (Navigator.canmove('left')) Navigator.move('left');
@@ -1639,6 +5424,8 @@ else if (element.url) {
         back: this.back.bind(this)
       });
       Lampa.Controller.toggle('content');
+
+      this.uiRefreshMarks();
     };
     this.render = function() {
       return files.render();
@@ -1646,18 +5433,77 @@ else if (element.url) {
     this.back = function() {
       Lampa.Activity.backward();
     };
+
+    var self_marks = this;
+    var refresh_timers = [];
+    var scheduleRefresh = function() {
+      for (var i = 0; i < refresh_timers.length; i++) clearTimeout(refresh_timers[i]);
+      refresh_timers = [];
+      [150, 500, 1200, 2500].forEach(function(ms) {
+        refresh_timers.push(setTimeout(function() { self_marks.uiRefreshMarks(); }, ms));
+      });
+    };
+    var player_close = scheduleRefresh;
+    var on_visible = function() {
+      if (!document.hidden) scheduleRefresh();
+    };
+    if (Lampa.Player && Lampa.Player.listener && Lampa.Player.listener.follow) {
+      Lampa.Player.listener.follow('destroy', player_close);
+    }
+    try {
+      document.addEventListener('visibilitychange', on_visible, false);
+      window.addEventListener('focus', on_visible, false);
+    } catch (e) {}
+    var tl_timer = null;
+    var on_timeline = function(e) {
+      try {
+        var hash = e && e.data && e.data.hash;
+        if (!hash) return;
+        var ours = false;
+        for (var i = 0; i < ui_items.length; i++) {
+          if (ui_items[i] && ui_items[i].hash_timeline == hash) { ours = true; break; }
+        }
+        if (!ours) return;
+        clearTimeout(tl_timer);
+        tl_timer = setTimeout(function() { self_marks.uiRefreshMarks(); }, 400);
+      } catch (err) {}
+    };
+    var tl_listener = Lampa.Timeline && Lampa.Timeline.listener;
+    if (tl_listener && tl_listener.follow) tl_listener.follow('update', on_timeline);
+
     this.pause = function() {};
     this.stop = function() {};
     this.destroy = function() {
+      if (Lampa.Player && Lampa.Player.listener && Lampa.Player.listener.remove) {
+        Lampa.Player.listener.remove('destroy', player_close);
+      }
+      try {
+        document.removeEventListener('visibilitychange', on_visible, false);
+        window.removeEventListener('focus', on_visible, false);
+      } catch (e) {}
+      if (tl_listener && tl_listener.remove) tl_listener.remove('update', on_timeline);
+      clearTimeout(tl_timer);
+      for (var _t = 0; _t < refresh_timers.length; _t++) clearTimeout(refresh_timers[_t]);
+      refresh_timers = [];
+      this.probeStop();
+      this.uiHolidayStop();
       network.clear();
+      fill_network.clear();
+      if (prefetch_timer) { clearTimeout(prefetch_timer); prefetch_timer = null; }
+      if (prefetch_network) { try { prefetch_network.clear(); } catch (e) {} prefetch_network = null; }
+      fileurl_cache = {};
+      fileurl_prefetching = {};
+      episodes_cache = {};
       this.clearImages();
       files.destroy();
       scroll.destroy();
       clearInterval(balanser_timer);
+      clearInterval(ui_load_timer);
+      clearTimeout(ui_watchdog);
       clearTimeout(life_wait_timer);
     };
   }
-  
+
   function addSourceSearch(spiderName, spiderUri) {
     var network = new Lampa.Reguest();
 
@@ -1723,7 +5569,7 @@ else if (element.url) {
               }, function() {
                 oncomplite([]);
               }, false, {
-			headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}           
+			headers: {'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '')}
      });
             });
           } else {
@@ -1753,7 +5599,7 @@ else if (element.url) {
 
         Lampa.Activity.push({
           url: params.element.url,
-          title: 'Onlyskaz - ' + params.element.title,
+          title: 'Онлайн (by Skaz) - ' + params.element.title,
           component: 'lampacskaz',
           movie: params.element,
           page: 1,
@@ -1768,8 +5614,312 @@ else if (element.url) {
     Lampa.Search.addSource(source)
   }
 
+  function moveOldKeys() {
+    if (Lampa.Storage.get('skaz_keys_moved', '') === '1') return;
+    var names = ['ui_mode', 'quality', 'view', 'hero', 'hero_art', 'voice_auto', 'probe_enable', 'similar_auto', 'auto_switch', 'voice_pref', 'source_quality'];
+    var i, old_name, new_name, value;
+    for (i = 0; i < names.length; i++) {
+      old_name = 'z01_' + names[i];
+      new_name = 'skaz_' + names[i];
+      value = Lampa.Storage.get(old_name, '');
+      if (value === '' || value === null || typeof value === 'undefined') continue;
+      if (Lampa.Storage.get(new_name, '') !== '') continue;
+      Lampa.Storage.set(new_name, value);
+    }
+    Lampa.Storage.set('skaz_keys_moved', '1');
+  }
+
+  var SkazStoryboard = (function() {
+    var HOSTS = ['https://api.skaz.team', 'https://api.list.skaz.tv', 'https://api.skaz.tv'];
+    var SCALE = 0.75;
+    var cache = {};
+    var current = null;
+    var box = null;
+    var hide_timer = 0;
+    var last_time = 0;
+
+    function parseTime(t) {
+      var p = String(t).split(':');
+      var s = 0;
+      for (var i = 0; i < p.length; i++) s = s * 60 + parseFloat(p[i]);
+      return s || 0;
+    }
+
+    function parse(text, host) {
+      var cues = [];
+      var sheets = {};
+      var re = /(\d[\d:.]*)\s*-->\s*(\d[\d:.]*)\s*[\r\n]+([^#\s]+)#xywh=(\d+),(\d+),(\d+),(\d+)/g;
+      var m;
+      while ((m = re.exec(text))) {
+        var url = m[3].indexOf('http') === 0 ? m[3] : host + (m[3].charAt(0) == '/' ? '' : '/') + m[3];
+        var cue = { s: parseTime(m[1]), e: parseTime(m[2]), url: url, x: +m[4], y: +m[5], w: +m[6], h: +m[7] };
+        var sh = sheets[url] || (sheets[url] = { w: 0, h: 0 });
+        sh.w = Math.max(sh.w, cue.x + cue.w);
+        sh.h = Math.max(sh.h, cue.y + cue.h);
+        cues.push(cue);
+      }
+      cues.forEach(function(c) { c.sheet = sheets[c.url]; });
+      return cues.length ? { cues: cues, end: cues[cues.length - 1].e } : null;
+    }
+
+    function isSerial(m) {
+      return !!(m.name || m.first_air_date || m.number_of_seasons);
+    }
+
+    function query(m, ep) {
+      var tv = isSerial(m);
+      var year = ((tv ? m.first_air_date : m.release_date) || '') + '';
+      var orig = tv ? m.original_name : m.original_title;
+      var title = tv ? m.name : m.title;
+      var q = [];
+      if (orig) q.push('orig=' + encodeURIComponent(orig));
+      if (title) q.push('title=' + encodeURIComponent(title));
+      if (/^\d{4}$/.test(year.slice(0, 4))) q.push('year=' + year.slice(0, 4));
+      if (m.imdb_id) q.push('imdb=' + encodeURIComponent(m.imdb_id));
+      return '?' + q.join('&');
+    }
+
+    function load(m, ep, call) {
+      var tmdb = m.id + (ep ? ':' + ep.s + ':' + ep.e + ':' + (ep.d || 0) : '');
+      if (cache[tmdb] !== undefined) return call(cache[tmdb]);
+      var i = 0;
+      var next = function() {
+        if (i >= HOSTS.length) {
+          cache[tmdb] = null;
+          return call(null);
+        }
+        var host = HOSTS[i++];
+        var net = new Lampa.Reguest();
+        net.timeout(5000);
+        var path = '/sb/' + m.id + (ep ? '/s' + ep.s + 'e' + ep.e + (ep.d ? '/d' + ep.d : '') : '') + '.vtt';
+        net.silent(host + path + query(m, ep), function(text) {
+          try {
+            cache[tmdb] = typeof text == 'string' ? parse(text, host) : null;
+          } catch (e) {
+            cache[tmdb] = null;
+          }
+          call(cache[tmdb]);
+        }, function(a) {
+          var status = a && a.status;
+          if (status == 404) {
+            cache[tmdb] = null;
+            return call(null);
+          }
+          if (status == 503 || status == 429) return call(null);
+          next();
+        }, false, { dataType: 'text' });
+      };
+      next();
+    }
+
+    function movieOf() {
+      try {
+        var a = Lampa.Activity.active();
+        var m = a && (a.movie || a.card);
+        if (!m || !m.id) return null;
+        if (m.source && m.source != 'tmdb' && m.source != 'cub') return null;
+        return m;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function video() {
+      try {
+        return Lampa.PlayerVideo.video();
+      } catch (e) {
+        return null;
+      }
+    }
+
+    var suits_logged = null;
+    function suits(sb) {
+      var v = video();
+      if (!sb || !v || !v.duration || !isFinite(v.duration)) return false;
+      var step = sb.cues.length > 1 ? sb.cues[1].s - sb.cues[0].s : 0;
+      var per_sheet = 0;
+      for (var i = 0; i < sb.cues.length && sb.cues[i].url == sb.cues[0].url; i++) per_sheet++;
+      var short_ok = Math.max(120, sb.end * 0.08, per_sheet * step + 120);
+      var diff = sb.end - v.duration;
+      var ok = diff >= -120 && diff <= short_ok;
+      if (suits_logged !== sb) {
+        suits_logged = sb;
+        log(ok ? 'длина совпала' : 'длина не совпала, кадры не показываю', Math.round(v.duration), 'против', Math.round(sb.end));
+      }
+      return ok;
+    }
+
+    function find(sb, time) {
+      var lo = 0, hi = sb.cues.length - 1;
+      while (lo < hi) {
+        var mid = (lo + hi + 1) >> 1;
+        if (sb.cues[mid].s <= time) lo = mid; else hi = mid - 1;
+      }
+      return sb.cues[lo];
+    }
+
+    function element() {
+      if (box && box.closest('body').length) return box;
+      var line = Lampa.PlayerPanel.render().find('.player-panel__timeline');
+      if (!line.length) return null;
+      box = $('<div class="skaz-sb"></div>').css({
+        position: 'absolute',
+        bottom: '100%',
+        marginBottom: '2.6em',
+        border: '0.15em solid rgba(255,255,255,0.85)',
+        borderRadius: '0.3em',
+        backgroundColor: '#000',
+        backgroundRepeat: 'no-repeat',
+        boxShadow: '0 0.3em 1em rgba(0,0,0,0.6)',
+        pointerEvents: 'none',
+        zIndex: 100,
+        display: 'none'
+      });
+      line.append(box);
+      line.off('mouseout.skazsb').on('mouseout.skazsb', hide);
+      return box;
+    }
+
+    function show(time, autohide) {
+      var sb = current && current.sb;
+      if (!sb || !suits(sb)) return;
+      var el = element();
+      var v = video();
+      if (!el || !v) return;
+      var c = find(sb, time);
+      var w = c.w * SCALE, h = c.h * SCALE;
+      var line_w = el.parent().width();
+      if (!line_w || line_w < 50) return;
+      var left = Math.max(w / 2, Math.min(line_w - w / 2, time / v.duration * line_w));
+      el.css({
+        width: w + 'px',
+        height: h + 'px',
+        left: (left - w / 2) + 'px',
+        backgroundImage: 'url("' + c.url + '")',
+        backgroundSize: (c.sheet.w * SCALE) + 'px ' + (c.sheet.h * SCALE) + 'px',
+        backgroundPosition: (-c.x * SCALE) + 'px ' + (-c.y * SCALE) + 'px',
+        display: 'block'
+      });
+      $('.player-next').css('visibility', 'hidden');
+      clearTimeout(hide_timer);
+      if (autohide) hide_timer = setTimeout(hide, autohide);
+    }
+
+    function hide() {
+      clearTimeout(hide_timer);
+      if (box) box.css('display', 'none');
+      $('.player-next').css('visibility', '');
+    }
+
+    function preload(sb) {
+      var seen = {};
+      sb.cues.forEach(function(c) {
+        if (seen[c.url]) return;
+        seen[c.url] = true;
+        var img = new Image();
+        img.src = c.url;
+      });
+    }
+
+    function enabled() {
+      var v = Lampa.Storage.get('skaz_storyboard', false);
+      return v === true || v === 'true';
+    }
+
+    function safe(fn) {
+      return function(e) {
+        try {
+          fn(e);
+        } catch (err) {}
+      };
+    }
+
+    function log() {
+      try {
+        console.log.apply(console, ['[skaz-sb]'].concat([].slice.call(arguments)));
+      } catch (e) {}
+    }
+
+    function start(data) {
+      hide();
+      current = null;
+      if (!enabled()) return;
+      var m = movieOf();
+      if (!m) return log('нет карточки в активности', Lampa.Activity.active() && Lampa.Activity.active().component);
+      var ep = null;
+      if (isSerial(m)) {
+        var s = parseInt(data && data.season), e = parseInt(data && data.episode);
+        if (!(s > 0 && e > 0)) return log('сериал без сезона/серии', data && data.season, data && data.episode);
+        ep = { s: s, e: e };
+      }
+      var token = current = { id: m.id, sb: null };
+      var go = function() {
+        log('запрос', m.id, ep ? ep.s + 'x' + ep.e + (ep.d ? ', ' + ep.d + ' c' : '') : 'фильм');
+        load(m, ep, function(sb) {
+          log(sb ? 'кадров ' + sb.cues.length + ', длина ' + Math.round(sb.end) + ' c' : 'раскадровки нет');
+          if (current !== token || !sb) return;
+          token.sb = sb;
+          setTimeout(function() {
+            if (current === token && suits(sb)) preload(sb);
+          }, 5000);
+        });
+      };
+      if (!ep) return go();
+      var tries = 0;
+      var wait = function() {
+        if (current !== token) return;
+        var v = video();
+        if (v && v.duration && isFinite(v.duration) && v.duration > 60) {
+          ep.d = Math.round(v.duration / 10) * 10;
+          return go();
+        }
+        if (++tries >= 30) return go();
+        setTimeout(safe(wait), 1000);
+      };
+      wait();
+    }
+
+    function install() {
+      if (!window.Lampa || !Lampa.Player || !Lampa.PlayerPanel || !Lampa.PlayerVideo || window.skaz_storyboard_ready) return;
+      window.skaz_storyboard_ready = true;
+
+      Lampa.Player.listener.follow('start', function(data) {
+        try {
+          start(data);
+        } catch (err) {
+          log('ошибка', err && err.message);
+        }
+      });
+      Lampa.Player.listener.follow('destroy', safe(function() {
+        hide();
+        current = null;
+        if (box) box.remove();
+        box = null;
+      }));
+
+      Lampa.PlayerPanel.listener.follow('mouse_rewind', safe(function(e) {
+        if (!current || !current.sb) return;
+        var v = video();
+        if (!v || !v.duration) return;
+        if (e.method == 'move') show(v.duration * e.percent);
+        else hide();
+      }));
+
+      Lampa.PlayerVideo.listener.follow('timeupdate', function(e) {
+        last_time = e && e.current || 0;
+      });
+      Lampa.PlayerVideo.listener.follow('rewind', safe(function() {
+        if (current && current.sb) show(last_time, 1600);
+      }));
+    }
+
+    return { install: install };
+  })();
+
   function startPlugin() {
     window.onlyskaz_plugin = true;
+    try { SkazStoryboard.install(); } catch (e) {}
+    moveOldKeys();
 	if (!window.plugin_tvskaz_ready && !window.plugin_iptv_ready2)
 	  {
 		Lampa.SettingsApi.addComponent({
@@ -1789,8 +5939,37 @@ else if (element.url) {
 					name: 'Код устройства '+uniqs
 				}
 			});
+window.skazOnlineMenu = window.skazOnlineMenu || function () {
+  if (window.skaz_online_menu_ready) return;
+  window.skaz_online_menu_ready = true;
+  Lampa.SettingsApi.addComponent({
+    component: 'skaz_online',
+    icon: "<svg width=\"36\" height=\"36\" viewBox=\"0 0 24 24\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"12\" cy=\"12\" r=\"10\" stroke=\"white\" stroke-width=\"2\"/><path d=\"M10 8l6 4-6 4z\" fill=\"white\"/></svg>",
+    name: 'Онлайн'
+  });
+  Lampa.SettingsApi.addParam({
+    component: 'tvskaz',
+    param: { name: 'skaz_online_open', type: 'button' },
+    field: { name: '🎬 Онлайн', description: 'Вид, качество, озвучка, кнопка Онлайн, прокси' },
+    onChange: function () {
+      Lampa.Settings.create('skaz_online', {
+        onBack: function () { Lampa.Settings.create('tvskaz'); }
+      });
+    }
+  });
+  Lampa.Settings.listener.follow('open', function (e) {
+    if (e.name == 'main') Lampa.Settings.main().render().find('[data-component="skaz_online"]').addClass('hide');
+  });
+};
+window.skazOnlineMenu();
 Lampa.SettingsApi.addParam({
-    component: 'tvskaz',  // ваш компонент настроек
+    component: 'skaz_online',
+    param: { name: 'skaz_activate_qr', type: 'button' },
+    field: { name: '📲 Активировать по QR', description: 'Вход на устройстве по QR-коду — подтверждение с телефона' },
+    onChange: function () { SkazUI.activate(function () { Lampa.Controller.toggle('settings_component'); }, function () {}); }
+});
+Lampa.SettingsApi.addParam({
+    component: 'skaz_online',
     param: {
         name: 'skazonline_button_first',
         type: 'trigger',
@@ -1802,51 +5981,8 @@ Lampa.SettingsApi.addParam({
     }
 });
 
-	  Lampa.SettingsApi.addParam({
-				component: 'tvskaz',
-				param: {
-					name: 'only_title',
-					type: 'title',
-					default: true
-				},
-				field: {
-					name: 'Онлайн'
-				}
-			});
 	  	  Lampa.SettingsApi.addParam({
-        component: 'tvskaz',
-        param: {
-          name: 'online_skaz2',
-          type: 'select',
-           values: {
-                'true': 'Отображать',
-                'false': 'Скрыть',
-            },
-            default: false,
-        },
-        field: {
-          name: 'Отображать Onlyskaz 2.0',
-		  description: 'Онлайн с автовыбором источника, управление в плеере'
-        }
-	  });
-	  	  	  Lampa.SettingsApi.addParam({
-        component: 'tvskaz',
-        param: {
-          name: 'skazonline2_view',
-          type: 'trigger',
-            default: false,
-        },
-        field: {
-          name: 'Спрятать значок Onlyskaz 2.0',
-		  description: 'Позволяет скрыть значок с карточки фильма'
-        },
-        onChange: function (value) {
-			Lampa.Noty.show('Необходимо перезайти в лампу');
-		}
-	  });
-	  
-	  Lampa.SettingsApi.addParam({
-        component: 'tvskaz',
+        component: 'skaz_online',
         param: {
           name: 'skazonline_servers',
           type: 'trigger',
@@ -1860,12 +5996,13 @@ Lampa.SettingsApi.addParam({
 			Lampa.Noty.show('Необходимо перезайти в лампу');
 		}
 	  });
+
 	}
     var manifst = {
       type: 'video',
       version: '',
-      name: 'Onlyskaz',
-      description: 'Плагин для просмотра онлайн сериалов и фильмов',
+      name: 'by Skaz',
+      description: 'Смотреть онлайн',
       component: 'lampacskaz',
       onContextMenu: function onContextMenu(object) {
         return {
@@ -1876,10 +6013,76 @@ Lampa.SettingsApi.addParam({
       onContextLauch: function onContextLauch(object) {
         resetTemplates();
         Lampa.Component.add('lampacskaz', component);
-		
+
 		var id = Lampa.Utils.hash(object.number_of_seasons ? object.original_name : object.original_title);
 		var all = Lampa.Storage.get('clarification_search','{}');
-		
+
+		var isSeries = object.number_of_seasons || object.name;
+		var continueEnabled = Lampa.Storage.field('lampac_continue_play') === true;
+		var file_id = Lampa.Utils.hash(object.number_of_seasons ? object.original_name : object.original_title);
+		var watched = Lampa.Storage.cache('online_watched_last', 5000, {});
+		var watchedData = watched[file_id];
+
+		if (isSeries && continueEnabled && watchedData && watchedData.season && watchedData.episode) {
+		  var line = [];
+		  if (watchedData.balanser_name) line.push(watchedData.balanser_name);
+		  if (watchedData.voice_name) line.push(watchedData.voice_name);
+		  line.push(Lampa.Lang.translate('torrent_serial_season') + ' ' + watchedData.season);
+		  line.push(Lampa.Lang.translate('torrent_serial_episode') + ' ' + watchedData.episode);
+
+		  Lampa.Select.show({
+		    title: Lampa.Lang.translate('lampac_continue_watch'),
+		    items: [
+		      { title: '▶ ' + Lampa.Lang.translate('lampac_continue_yes') + ' (' + line.join(' · ') + ')', continue_yes: true },
+		      { title: Lampa.Lang.translate('lampac_continue_no'), continue_no: true }
+		    ],
+		    onBack: function() {
+		      Lampa.Controller.toggle('content');
+		    },
+		    onSelect: function(sel) {
+		      Lampa.Select.close();
+
+		      if (sel.continue_yes && watchedData.balanser) {
+		        var last_select_balanser = Lampa.Storage.cache('online_last_balanser', 3000, {});
+		        last_select_balanser[object.id] = watchedData.balanser;
+		        Lampa.Storage.set('online_last_balanser', last_select_balanser);
+
+		        var choiceData = Lampa.Storage.cache('online_choice_' + watchedData.balanser, 3000, {});
+		        if (!choiceData[object.id]) choiceData[object.id] = {};
+		        var seasonIdx = (parseInt(watchedData.season) || 1) - 1;
+		        if (seasonIdx < 0) seasonIdx = 0;
+		        choiceData[object.id].season = seasonIdx;
+		        if (watchedData.voice_name) choiceData[object.id].voice_name = watchedData.voice_name;
+		        Lampa.Storage.set('online_choice_' + watchedData.balanser, choiceData);
+
+		        Lampa.Activity.push({
+		          url: '',
+		          title: Lampa.Lang.translate('title_online'),
+		          component: 'lampacskaz',
+		          search: all[id] ? all[id] : object.title,
+		          search_one: object.title,
+		          search_two: object.original_title,
+		          movie: object,
+		          page: 1,
+		          clarification: all[id] ? true : false,
+		          lampac_continue_episode: parseInt(watchedData.episode) || 1
+		        });
+		      } else {
+		        Lampa.Activity.push({
+		          url: '',
+		          title: Lampa.Lang.translate('title_online'),
+		          component: 'lampacskaz',
+		          search: all[id] ? all[id] : object.title,
+		          search_one: object.title,
+		          search_two: object.original_title,
+		          movie: object,
+		          page: 1,
+		          clarification: all[id] ? true : false
+		        });
+		      }
+		    }
+		  });
+		} else {
         Lampa.Activity.push({
           url: '',
           title: Lampa.Lang.translate('title_online'),
@@ -1891,17 +6094,91 @@ Lampa.SettingsApi.addParam({
           page: 1,
 		  clarification: all[id] ? true : false
         });
+		}
       }
     };
     Lampa.Manifest.plugins = manifst;
+
+    (function () {
+      function skazSetDefaultUx() {
+        try {
+          if (!window.Lampa || !Lampa.Storage) return;
+          var cur = Lampa.Storage.get('lampastore_ux_default_plugin', '');
+          if (cur === '' || cur === undefined || cur === null) {
+            Lampa.Storage.set('lampastore_ux_default_plugin', manifst.name);
+          }
+        } catch (e) {}
+      }
+      setTimeout(skazSetDefaultUx, 1500);
+      setTimeout(skazSetDefaultUx, 4000);
+    })();
+
+    (function () {
+      if (window.lampac_src_filter_plugin) return;
+      function startSrcFilter() {
+        if (window.lampac_src_filter_plugin) return;
+        window.lampac_src_filter_plugin = true;
+        Lampa.Controller.listener.follow('toggle', function (event) {
+          if (event.name !== 'select') return;
+          var active = Lampa.Activity.active();
+          if (!active || !active.component || active.component.toLowerCase() !== 'lampacskaz') return;
+          var $filterTitle = $('.selectbox__title');
+          if ($filterTitle.length !== 1 || $filterTitle.text() !== Lampa.Lang.translate('title_filter')) return;
+          var $sourceBtn = $('.simple-button--filter.filter--sort');
+          if ($sourceBtn.length !== 1 || $sourceBtn.hasClass('hide')) return;
+          var $selectBoxItem = Lampa.Template.get('selectbox_item', {
+            title: Lampa.Lang.translate('settings_rest_source'),
+            subtitle: $('div', $sourceBtn).text()
+          });
+          $selectBoxItem.on('hover:enter', function () {
+            $sourceBtn.trigger('hover:enter');
+          });
+          $('.selectbox-item').first().after($selectBoxItem);
+          Lampa.Controller.collectionSet($('body > .selectbox').find('.scroll__body'));
+        });
+      }
+      if (window.appready) startSrcFilter();
+      else if (window.Lampa && Lampa.Listener) Lampa.Listener.follow('app', function (e) { if (e.type === 'ready') startSrcFilter(); });
+    })();
+
     Lampa.Lang.add({
-      lampac_watch: { //
+      lampac_continue_watch: {
+        ru: 'Продолжить просмотр?',
+        en: 'Continue watching?',
+        uk: 'Продовжити перегляд?',
+        zh: '继续观看？'
+      },
+      lampac_continue_yes: {
+        ru: 'Продолжить',
+        en: 'Continue',
+        uk: 'Продовжити',
+        zh: '继续'
+      },
+      lampac_continue_no: {
+        ru: 'Выбрать серию',
+        en: 'Choose episode',
+        uk: 'Обрати серію',
+        zh: '选择剧集'
+      },
+      lampac_continue_enable: {
+        ru: 'Предлагать продолжение',
+        en: 'Suggest continue watching',
+        uk: 'Пропонувати продовження',
+        zh: '建议继续观看'
+      },
+      lampac_continue_enable_descr: {
+        ru: 'Показывать диалог продолжения при входе в сериал',
+        en: 'Show continue dialog when entering a series',
+        uk: 'Показувати діалог продовження при вході в серіал',
+        zh: '进入剧集时显示继续对话框'
+      },
+      lampac_watch: {
         ru: 'Смотреть онлайн',
         en: 'Watch online',
         uk: 'Дивитися онлайн',
         zh: '在线观看'
       },
-      lampac_video: { //
+      lampac_video: {
         ru: 'Видео',
         en: 'Video',
         uk: 'Відео',
@@ -1919,81 +6196,712 @@ Lampa.SettingsApi.addParam({
         en: 'Failed to fetch link',
         zh: '获取链接失败'
       },
-      lampac_balanser: { //
+      lampac_balanser: {
         ru: 'Источник',
         uk: 'Джерело',
         en: 'Source',
         zh: '来源'
       },
-      helper_online_file: { //
+      helper_online_file: {
         ru: 'Удерживайте клавишу "ОК" для вызова контекстного меню',
         uk: 'Утримуйте клавішу "ОК" для виклику контекстного меню',
         en: 'Hold the "OK" key to bring up the context menu',
         zh: '按住“确定”键调出上下文菜单'
       },
-      title_online: { //
+      title_online: {
         ru: 'Онлайн',
         uk: 'Онлайн',
         en: 'Online',
         zh: '在线的'
       },
-      lampac_voice_subscribe: { //
+      lampac_voice_subscribe: {
         ru: 'Подписаться на перевод',
         uk: 'Підписатися на переклад',
         en: 'Subscribe to translation',
         zh: '订阅翻译'
       },
-      lampac_voice_success: { //
+      lampac_voice_success: {
         ru: 'Вы успешно подписались',
         uk: 'Ви успішно підписалися',
         en: 'You have successfully subscribed',
         zh: '您已成功订阅'
       },
-      lampac_voice_error: { //
+      lampac_voice_error: {
         ru: 'Возникла ошибка',
         uk: 'Виникла помилка',
         en: 'An error has occurred',
         zh: '发生了错误'
       },
-      lampac_clear_all_marks: { //
+      lampac_clear_all_marks: {
         ru: 'Очистить все метки',
         uk: 'Очистити всі мітки',
         en: 'Clear all labels',
         zh: '清除所有标签'
       },
-      lampac_clear_all_timecodes: { //
+      lampac_clear_all_timecodes: {
         ru: 'Очистить все тайм-коды',
         uk: 'Очистити всі тайм-коди',
         en: 'Clear all timecodes',
         zh: '清除所有时间代码'
       },
-      lampac_change_balanser: { //
+      lampac_change_balanser: {
         ru: 'Изменить балансер',
         uk: 'Змінити балансер',
         en: 'Change balancer',
         zh: '更改平衡器'
       },
-      lampac_balanser_dont_work: { //
+      lampac_balanser_dont_work: {
         ru: 'Поиск не дал результатов',
         uk: 'Пошук не дав результатів',
         en: 'Search  did not return any results',
         zh: '搜索 未返回任何结果'
       },
-      lampac_balanser_timeout: { //
+      lampac_balanser_timeout: {
         ru: 'Источник будет переключен автоматически через <span class="timeout">10</span> секунд.',
         uk: 'Джерело буде автоматично переключено через <span class="timeout">10</span> секунд.',
         en: 'The source will be switched automatically after <span class="timeout">10</span> seconds.',
         zh: '平衡器将在<span class="timeout">10</span>秒内自动切换。'
       },
+
+      skaz_continue: {
+        ru: 'Продолжить',
+        uk: 'Продовжити',
+        en: 'Continue',
+        zh: '继续'
+      },
+      skaz_watch: {
+        ru: 'Смотреть',
+        uk: 'Дивитися',
+        en: 'Watch',
+        zh: '观看'
+      },
+      skaz_clarify: {
+        ru: 'Уточнить название',
+        uk: 'Уточнити назву',
+        en: 'Refine title',
+        zh: '优化标题'
+      },
+      skaz_retry: {
+        ru: 'Повторить',
+        uk: 'Повторити',
+        en: 'Retry',
+        zh: '重试'
+      },
+      skaz_unknown: {
+        ru: 'Неизвестно',
+        uk: 'Невідомо',
+        en: 'Unknown',
+        zh: '未知'
+      },
+      skaz_src_voices: {
+        ru: 'озв.',
+        uk: 'озв.',
+        en: 'dubs',
+        zh: '配音'
+      },
+      skaz_try_source: {
+        ru: 'Попробовать {name}',
+        uk: 'Спробувати {name}',
+        en: 'Try {name}',
+        zh: '尝试 {name}'
+      },
+      skaz_all_sources: {
+        ru: 'Все источники',
+        uk: 'Усі джерела',
+        en: 'All sources',
+        zh: '所有来源'
+      },
+      skaz_empty_text: {
+        ru: 'Источник «{name}» ничего не нашёл. Попробуйте другой источник или уточните название.',
+        uk: 'Джерело «{name}» нічого не знайшло. Спробуйте інше джерело або уточніть назву.',
+        en: 'Source "{name}" found nothing. Try another source or refine the title.',
+        zh: '来源“{name}”没有找到任何内容。请尝试其他来源或优化标题。'
+      },
+      skaz_no_server: {
+        ru: 'Сервер не отвечает. Проверьте интернет и попробуйте ещё раз.',
+        uk: 'Сервер не відповідає. Перевірте інтернет і спробуйте ще раз.',
+        en: 'The server is not responding. Check your connection and try again.',
+        zh: '服务器无响应。请检查网络连接后重试。'
+      },
+      skaz_auto_switch_text: {
+        ru: 'Через {sec} сек переключимся на «{name}»',
+        uk: 'Через {sec} с перемкнемося на «{name}»',
+        en: 'Switching to "{name}" in {sec} sec',
+        zh: '{sec} 秒后切换到“{name}”'
+      },
+      skaz_season_progress: {
+        ru: 'Просмотрено {seen} из {total}',
+        uk: 'Переглянуто {seen} з {total}',
+        en: 'Watched {seen} of {total}',
+        zh: '已观看 {seen} / {total}'
+      },
+      skaz_voice_dub: {
+        ru: 'Дубляж',
+        uk: 'Дубляж',
+        en: 'Dubbing',
+        zh: '配音'
+      },
+      skaz_voice_mvo: {
+        ru: 'Многоголосый',
+        uk: 'Багатоголосий',
+        en: 'Multi-voice',
+        zh: '多人配音'
+      },
+      skaz_voice_dvo: {
+        ru: 'Двухголосый',
+        uk: 'Двоголосий',
+        en: 'Two-voice',
+        zh: '双人配音'
+      },
+      skaz_voice_avo: {
+        ru: 'Авторский',
+        uk: 'Авторський',
+        en: 'Single-voice',
+        zh: '单人配音'
+      },
+      skaz_voice_orig: {
+        ru: 'Оригинал',
+        uk: 'Оригінал',
+        en: 'Original',
+        zh: '原声'
+      },
+      skaz_voice_sub: {
+        ru: 'Субтитры',
+        uk: 'Субтитри',
+        en: 'Subtitles',
+        zh: '字幕'
+      },
+      skaz_voice_other: {
+        ru: 'Прочие',
+        uk: 'Інші',
+        en: 'Other',
+        zh: '其他'
+      },
+      skaz_empty_title: {
+        ru: 'Поиск не дал результатов',
+        uk: 'Пошук не дав результатів',
+        en: 'Search did not return any results',
+        zh: '搜索未返回任何结果'
+      },
+      skaz_timeout_title: {
+        ru: 'Источник не ответил',
+        uk: 'Джерело не відповіло',
+        en: 'The source did not respond',
+        zh: '来源未响应'
+      },
+      skaz_timeout_text: {
+        ru: '«{name}» слишком долго не отвечает. Возьмём другой источник или попробуем ещё раз.',
+        uk: '«{name}» надто довго не відповідає. Візьмемо інше джерело або спробуємо ще раз.',
+        en: '"{name}" is taking too long. Try another source or repeat the request.',
+        zh: '“{name}”响应时间过长。请更换来源或重试。'
+      },
+      skaz_similar_best: {
+        ru: 'Похоже, это он',
+        uk: 'Схоже, це він',
+        en: 'Looks like this one',
+        zh: '应该是这部'
+      },
+      skaz_similar_all: {
+        ru: 'Варианты',
+        uk: 'Варіанти',
+        en: 'Other matches',
+        zh: '其他结果'
+      },
+      skaz_similar_auto: {
+        ru: 'Самому выбирать из каталога',
+        uk: 'Самому обирати з каталогу',
+        en: 'Pick the match from a catalog',
+        zh: '自动从目录中选择'
+      },
+      skaz_similar_auto_descr: {
+        ru: 'Если источник отдаёт папку с похожими названиями, открывать нужное по названию и году',
+        uk: 'Якщо джерело віддає папку з подібними назвами, відкривати потрібне за назвою та роком',
+        en: 'When a source returns a folder of similar titles, open the one matching by name and year',
+        zh: '当来源返回相似名称目录时，按名称和年份打开匹配项'
+      },
+      skaz_quality_name: {
+        ru: 'Качество по умолчанию',
+        uk: 'Якість за замовчуванням',
+        en: 'Default quality',
+        zh: '默认画质'
+      },
+      skaz_quality_descr: {
+        ru: 'Запускать в этом качестве, если оно есть — иначе в ближайшем ниже',
+        uk: 'Запускати в цій якості, якщо вона є — інакше в найближчій нижче',
+        en: 'Play at this quality when available, otherwise the closest lower one',
+        zh: '有该画质时使用，否则用最接近的较低画质'
+      },
+      skaz_quality_auto: {
+        ru: 'Как решит источник',
+        uk: 'Як вирішить джерело',
+        en: 'Let the source decide',
+        zh: '由来源决定'
+      },
+      skaz_next_episode: {
+        ru: 'Следующая',
+        uk: 'Наступна',
+        en: 'Next',
+        zh: '下一集'
+      },
+      skaz_from_start: {
+        ru: 'Смотреть с начала',
+        uk: 'Дивитися спочатку',
+        en: 'Watch from the start',
+        zh: '从头观看'
+      },
+      skaz_first_new: {
+        ru: 'Первая непросмотренная',
+        uk: 'Перша непереглянута',
+        en: 'First unwatched',
+        zh: '第一集未观看'
+      },
+      skaz_jump_pick: {
+        ru: 'Выбрать серию',
+        uk: 'Обрати серію',
+        en: 'Pick an episode',
+        zh: '选择剧集'
+      },
+      skaz_season_left: {
+        ru: 'осталось {left}',
+        uk: 'залишилось {left}',
+        en: '{left} left',
+        zh: '还剩 {left} 集'
+      },
+      skaz_mark_before: {
+        ru: 'Отметить всё до этой',
+        uk: 'Позначити все до цієї',
+        en: 'Mark everything up to this',
+        zh: '标记此集之前全部'
+      },
+      skaz_jump: {
+        ru: 'Серия',
+        uk: 'Серія',
+        en: 'Episode',
+        zh: '剧集'
+      },
+      skaz_more_sources: {
+        ru: 'Ещё {count}',
+        uk: 'Ще {count}',
+        en: '{count} more',
+        zh: '还有 {count} 个'
+      },
+      skaz_no_access: {
+        ru: 'Нет доступа',
+        uk: 'Немає доступу',
+        en: 'No access',
+        zh: '无访问权限'
+      },
+      skaz_login_lampa: {
+        ru: 'Войти в Lampa',
+        uk: 'Увійти в Lampa',
+        en: 'Sign in to Lampa',
+        zh: '登录 Lampa'
+      },
+      skaz_need_login: {
+        ru: 'Вход не выполнен',
+        uk: 'Вхід не виконано',
+        en: 'Not signed in',
+        zh: '未登录'
+      },
+      skaz_need_login_text: {
+        ru: 'Войдите в аккаунт Lampa: «Настройки → Синхронизация».',
+        uk: 'Увійдіть в акаунт Lampa: «Налаштування → Синхронізація».',
+        en: 'Sign in to your Lampa account: Settings → Sync.',
+        zh: '请登录 Lampa 账号：设置 → 同步。'
+      },
+      skaz_no_access_text: {
+        ru: 'Сервер отказал в доступе',
+        uk: 'Сервер відмовив у доступі',
+        en: 'The server denied access',
+        zh: '服务器拒绝访问'
+      },
+      skaz_left: {
+        ru: 'осталось',
+        uk: 'залишилось',
+        en: 'left',
+        zh: '剩余'
+      },
+      skaz_qr_hint: {
+        ru: 'Наведите камеру телефона',
+        uk: 'Наведіть камеру телефона',
+        en: 'Point your phone camera here',
+        zh: '用手机摄像头扫描'
+      },
+      skaz_loading_title: {
+        ru: 'Ищем, где посмотреть',
+        uk: 'Шукаємо, де подивитися',
+        en: 'Looking for sources',
+        zh: '正在查找播放源'
+      },
+      skaz_loading_start: {
+        ru: 'Опрашиваем источники',
+        uk: 'Опитуємо джерела',
+        en: 'Polling sources',
+        zh: '正在查询来源'
+      },
+      skaz_loading_found: {
+        ru: 'Найдено источников: {n}',
+        uk: 'Знайдено джерел: {n}',
+        en: 'Sources found: {n}',
+        zh: '已找到来源：{n}'
+      },
+      skaz_loading_slow: {
+        ru: 'отвечают медленно',
+        uk: 'відповідають повільно',
+        en: 'responding slowly',
+        zh: '响应缓慢'
+      },
+      skaz_sec: {
+        ru: ' с',
+        uk: ' с',
+        en: 's',
+        zh: ' 秒'
+      },
+      skaz_settings: {
+        ru: 'Онлайн',
+        uk: 'Онлайн',
+        en: 'Online',
+        zh: '在线'
+      },
+      skaz_ui_mode_name: {
+        ru: 'Интерфейс',
+        uk: 'Інтерфейс',
+        en: 'Interface',
+        zh: '界面'
+      },
+      skaz_ui_mode_descr: {
+        ru: 'Новый — шапка с продолжением и выбор перевода на экране',
+        uk: 'Новий — шапка з продовженням і вибір перекладу на екрані',
+        en: 'New — hero header with resume and on-screen translation picker',
+        zh: '新版 — 带继续播放的头部和屏幕上的翻译选择'
+      },
+      skaz_ui_modern: {
+        ru: 'Новый',
+        uk: 'Новий',
+        en: 'New',
+        zh: '新版'
+      },
+      skaz_ui_classic: {
+        ru: 'Классический',
+        uk: 'Класичний',
+        en: 'Classic',
+        zh: '经典'
+      },
+      skaz_view_name: {
+        ru: 'Вид списка серий',
+        uk: 'Вигляд списку серій',
+        en: 'Episode layout',
+        zh: '剧集布局'
+      },
+      skaz_view_list: {
+        ru: 'Список',
+        uk: 'Список',
+        en: 'List',
+        zh: '列表'
+      },
+      skaz_view_grid: {
+        ru: 'Плитка',
+        uk: 'Плитка',
+        en: 'Grid',
+        zh: '网格'
+      },
+      skaz_hero_art_name: {
+        ru: 'Шапка с кадром',
+        uk: 'Шапка з кадром',
+        en: 'Header with backdrop',
+        zh: '带剧照的头部'
+      },
+      skaz_hero_art_descr: {
+        ru: 'Крупный кадр и название над кнопкой',
+        uk: 'Великий кадр і назва над кнопкою',
+        en: 'Large backdrop and title above the button',
+        zh: '按钮上方显示大图和标题'
+      },
+      skaz_hero_name: {
+        ru: 'Показывать шапку',
+        uk: 'Показувати шапку',
+        en: 'Show header',
+        zh: '显示头部'
+      },
+      skaz_hero_descr: {
+        ru: 'Кнопка продолжения с прогрессом над списком',
+        uk: 'Кнопка продовження з прогресом над списком',
+        en: 'Continue button with progress above the list',
+        zh: '列表上方的继续按钮和进度'
+      },
+      skaz_voice_auto_name: {
+        ru: 'Запоминать тип перевода',
+        uk: 'Запам\'ятовувати тип перекладу',
+        en: 'Remember translation type',
+        zh: '记住翻译类型'
+      },
+      skaz_voice_auto_descr: {
+        ru: 'Подставлять привычную озвучку (дубляж, многоголосый и т.д.) на всех источниках',
+        uk: 'Підставляти звичну озвучку (дубляж, багатоголосий тощо) на всіх джерелах',
+        en: 'Pre-select your usual translation type on every source',
+        zh: '在所有来源上预选常用的翻译类型'
+      },
+      skaz_voice_fill_name: {
+        ru: 'Недостающие серии из других озвучек и источников',
+        uk: 'Відсутні серії з інших озвучок і джерел',
+        en: 'Missing episodes from other translations and sources',
+        zh: '从其他翻译和来源补全缺失剧集'
+      },
+      skaz_voice_fill_descr: {
+        ru: 'Если в выбранной озвучке серий меньше, чем вышло, — добавить их из других озвучек, а затем из других источников (сперва в той же озвучке)',
+        uk: 'Якщо в обраній озвучці серій менше, ніж вийшло, — додати їх з інших озвучок, а потім з інших джерел (спершу в тій самій озвучці)',
+        en: 'If the selected translation lacks aired episodes, add them from other translations, then from other sources (same translation first)',
+        zh: '若所选翻译缺少已播出的剧集，先从其他翻译补全，再从其他来源补全（优先相同翻译）'
+      },
+      skaz_storyboard_name: {
+        ru: 'Кадры при перемотке',
+        uk: 'Кадри під час перемотування',
+        en: 'Seek preview thumbnails',
+        zh: '拖动时预览画面'
+      },
+      skaz_storyboard_descr: {
+        ru: 'Показывать кадр фильма над шкалой при перемотке (если для фильма есть раскадровка)',
+        uk: 'Показувати кадр фільму над шкалою під час перемотування (якщо для фільму є розкадровка)',
+        en: 'Show a movie frame above the timeline while seeking (when a storyboard exists)',
+        zh: '拖动进度条时在上方显示画面（如有故事板）'
+      },
+      skaz_probe_name: {
+        ru: 'Проверять источники самому',
+        uk: 'Перевіряти джерела самому',
+        en: 'Check sources directly',
+        zh: '自行检查来源'
+      },
+      skaz_probe_descr: {
+        ru: 'При открытии списка обойти источники и показать, где действительно есть видео. Отключите, если связь с серверами медленная',
+        uk: 'Під час відкриття списку обійти джерела й показати, де справді є відео. Вимкніть, якщо зв\'язок із серверами повільний',
+        en: 'When the list opens, poll the sources and show which really have video. Turn off on slow connections',
+        zh: '打开列表时轮询来源，显示哪些确实有视频。网络较慢时可关闭'
+      },
+      skaz_auto_switch_name: {
+        ru: 'Автопереключение источника',
+        uk: 'Автоперемикання джерела',
+        en: 'Auto switch source',
+        zh: '自动切换来源'
+      },
+      skaz_auto_switch_descr: {
+        ru: 'Если источник ничего не нашёл — перейти на следующий рабочий',
+        uk: 'Якщо джерело нічого не знайшло — перейти на наступне робоче',
+        en: 'Move to the next working source when one returns nothing',
+        zh: '当某个来源没有结果时自动切换到下一个可用来源'
+      },
+      skaz_resume_ask: {
+        ru: 'Извините, источник не отвечает. Переключиться на другой?',
+        uk: 'Вибачте, джерело не відповідає. Переключитися на інше?',
+        en: 'Sorry, this source is not responding. Switch to another one?',
+        zh: '抱歉，该来源没有响应。要切换到其他来源吗？'
+      },
       lampac_does_not_answer_text: {
-        ru: 'Поиск на ({balanser}) не дал результатов',
-        uk: 'Пошук на ({balanser}) не дав результатів',
-        en: 'Search on ({balanser}) did not return any results',
-        zh: '搜索 ({balanser}) 未返回任何结果'
+        ru: 'Поиск не дал результатов',
+        uk: 'Пошук не дав результатів',
+        en: 'Search did not return any results',
+        zh: '搜索未返回任何结果'
       }
     });
     Lampa.Template.add('lampac_css', "\n        <style>\n        @charset 'UTF-8';.online-prestige{position:relative;-webkit-border-radius:.3em;border-radius:.3em;background-color:rgba(0,0,0,0.3);display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex}.online-prestige__body{padding:1.2em;line-height:1.3;-webkit-box-flex:1;-webkit-flex-grow:1;-moz-box-flex:1;-ms-flex-positive:1;flex-grow:1;position:relative}@media screen and (max-width:480px){.online-prestige__body{padding:.8em 1.2em}}.online-prestige__img{position:relative;width:13em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;min-height:8.2em}.online-prestige__img>img{position:absolute;top:0;left:0;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;-webkit-border-radius:.3em;border-radius:.3em;opacity:0;-webkit-transition:opacity .3s;-o-transition:opacity .3s;-moz-transition:opacity .3s;transition:opacity .3s}.online-prestige__img--loaded>img{opacity:1}@media screen and (max-width:480px){.online-prestige__img{width:7em;min-height:6em}}.online-prestige__folder{padding:1em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.online-prestige__folder>svg{width:4.4em !important;height:4.4em !important}.online-prestige__viewed{position:absolute;top:1em;left:1em;background:rgba(0,0,0,0.45);-webkit-border-radius:100%;border-radius:100%;padding:.25em;font-size:.76em}.online-prestige__viewed>svg{width:1.5em !important;height:1.5em !important}.online-prestige__episode-number{position:absolute;top:0;left:0;right:0;bottom:0;display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;-moz-box-pack:center;-ms-flex-pack:center;justify-content:center;font-size:2em}.online-prestige__loader{position:absolute;top:50%;left:50%;width:2em;height:2em;margin-left:-1em;margin-top:-1em;background:url(./img/loader.svg) no-repeat center center;-webkit-background-size:contain;-o-background-size:contain;background-size:contain}.online-prestige__head,.online-prestige__footer{display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-pack:justify;-webkit-justify-content:space-between;-moz-box-pack:justify;-ms-flex-pack:justify;justify-content:space-between;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center}.online-prestige__timeline{margin:.8em 0}.online-prestige__timeline>.time-line{display:block !important}.online-prestige__title{font-size:1.7em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:1;line-clamp:1;-webkit-box-orient:vertical}@media screen and (max-width:480px){.online-prestige__title{font-size:1.4em}}.online-prestige__time{padding-left:2em}.online-prestige__info{display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center}.online-prestige__info>*{overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:1;line-clamp:1;-webkit-box-orient:vertical}.online-prestige__quality{padding-left:1em;white-space:nowrap}.online-prestige__scan-file{position:absolute;bottom:0;left:0;right:0}.online-prestige__scan-file .broadcast__scan{margin:0}.online-prestige .online-prestige-split{font-size:.8em;margin:0 1em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.online-prestige.focus::after{content:'';position:absolute;top:-0.6em;left:-0.6em;right:-0.6em;bottom:-0.6em;-webkit-border-radius:.7em;border-radius:.7em;border:solid .3em #fff;z-index:-1;pointer-events:none}.online-prestige+.online-prestige{margin-top:1.5em}.online-prestige--folder .online-prestige__footer{margin-top:.8em}.online-prestige-watched{padding:1em}.online-prestige-watched__icon>svg{width:1.5em;height:1.5em}.online-prestige-watched__body{padding-left:1em;padding-top:.1em;display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}.online-prestige-watched__body>span+span::before{content:' ● ';vertical-align:top;display:inline-block;margin:0 .5em}.online-prestige-rate{display:-webkit-inline-box;display:-webkit-inline-flex;display:-moz-inline-box;display:-ms-inline-flexbox;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center}.online-prestige-rate>svg{width:1.3em !important;height:1.3em !important}.online-prestige-rate>span{font-weight:600;font-size:1.1em;padding-left:.7em}.online-empty{line-height:1.4}.online-empty__title{font-size:1.8em;margin-bottom:.3em}.online-empty__time{font-size:1.2em;font-weight:300;margin-bottom:1.6em}.online-empty__buttons{display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex}.online-empty__buttons>*+*{margin-left:1em}.online-empty__button{background:rgba(0,0,0,0.3);font-size:1.2em;padding:.5em 1.2em;-webkit-border-radius:.2em;border-radius:.2em;margin-bottom:2.4em}.online-empty__button.focus{background:#fff;color:black}.online-empty__templates .online-empty-template:nth-child(2){opacity:.5}.online-empty__templates .online-empty-template:nth-child(3){opacity:.2}.online-empty-template{background-color:rgba(255,255,255,0.3);padding:1em;display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center;-webkit-border-radius:.3em;border-radius:.3em}.online-empty-template>*{background:rgba(0,0,0,0.3);-webkit-border-radius:.3em;border-radius:.3em}.online-empty-template__ico{width:4em;height:4em;margin-right:2.4em}.online-empty-template__body{height:1.7em;width:70%}.online-empty-template+.online-empty-template{margin-top:1em}\n        </style>\n    ");
+
+    window.skazOnlineMenu = window.skazOnlineMenu || function () {
+      if (window.skaz_online_menu_ready) return;
+      window.skaz_online_menu_ready = true;
+      Lampa.SettingsApi.addComponent({
+        component: 'skaz_online',
+        icon: "<svg width=\"36\" height=\"36\" viewBox=\"0 0 24 24\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"12\" cy=\"12\" r=\"10\" stroke=\"white\" stroke-width=\"2\"/><path d=\"M10 8l6 4-6 4z\" fill=\"white\"/></svg>",
+        name: 'Онлайн'
+      });
+      Lampa.SettingsApi.addParam({
+        component: 'tvskaz',
+        param: { name: 'skaz_online_open', type: 'button' },
+        field: { name: '🎬 Онлайн', description: 'Вид, качество, озвучка, кнопка Онлайн, прокси' },
+        onChange: function () {
+          Lampa.Settings.create('skaz_online', {
+            onBack: function () { Lampa.Settings.create('tvskaz'); }
+          });
+        }
+      });
+      Lampa.Settings.listener.follow('open', function (e) {
+        if (e.name == 'main') Lampa.Settings.main().render().find('[data-component="skaz_online"]').addClass('hide');
+      });
+    };
+    window.skazOnlineMenu();
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_ui_mode',
+        type: 'select',
+        values: {
+          modern: Lampa.Lang.translate('skaz_ui_modern'),
+          classic: Lampa.Lang.translate('skaz_ui_classic')
+        },
+        "default": 'modern'
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_ui_mode_name'),
+        description: Lampa.Lang.translate('skaz_ui_mode_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_quality',
+        type: 'select',
+        values: {
+          'auto': Lampa.Lang.translate('skaz_quality_auto'),
+          '2160': '4K',
+          '1080': '1080p',
+          '720': '720p',
+          '480': '480p'
+        },
+        "default": 'auto'
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_quality_name'),
+        description: Lampa.Lang.translate('skaz_quality_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_view',
+        type: 'select',
+        values: {
+          grid: Lampa.Lang.translate('skaz_view_grid'),
+          list: Lampa.Lang.translate('skaz_view_list')
+        },
+        "default": 'grid'
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_view_name')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_hero',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_hero_name'),
+        description: Lampa.Lang.translate('skaz_hero_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_hero_art',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_hero_art_name'),
+        description: Lampa.Lang.translate('skaz_hero_art_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_voice_auto',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_voice_auto_name'),
+        description: Lampa.Lang.translate('skaz_voice_auto_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_voice_fill',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_voice_fill_name'),
+        description: Lampa.Lang.translate('skaz_voice_fill_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_probe_enable',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_probe_name'),
+        description: Lampa.Lang.translate('skaz_probe_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_similar_auto',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_similar_auto'),
+        description: Lampa.Lang.translate('skaz_similar_auto_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_auto_switch',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_auto_switch_name'),
+        description: Lampa.Lang.translate('skaz_auto_switch_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'skaz_storyboard',
+        type: 'trigger',
+        "default": false
+      },
+      field: {
+        name: Lampa.Lang.translate('skaz_storyboard_name'),
+        description: Lampa.Lang.translate('skaz_storyboard_descr')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'skaz_online',
+      param: {
+        name: 'lampac_continue_play',
+        type: 'trigger',
+        "default": true
+      },
+      field: {
+        name: Lampa.Lang.translate('lampac_continue_enable'),
+        description: Lampa.Lang.translate('lampac_continue_enable_descr')
+      }
+    });
+
+    Lampa.Template.add('lampac_css', "\n        <style>\n        @charset 'UTF-8';.online-prestige{position:relative;-webkit-border-radius:.3em;border-radius:.3em;background-color:rgba(0,0,0,0.3);display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex}.online-prestige__body{padding:1.2em;line-height:1.3;-webkit-box-flex:1;-webkit-flex-grow:1;-moz-box-flex:1;-ms-flex-positive:1;flex-grow:1;position:relative}@media screen and (max-width:480px){.online-prestige__body{padding:.8em 1.2em}}.online-prestige__img{position:relative;width:13em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;min-height:8.2em}.online-prestige__img>img{position:absolute;top:0;left:0;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;-webkit-border-radius:.3em;border-radius:.3em;opacity:0;-webkit-transition:opacity .3s;-o-transition:opacity .3s;-moz-transition:opacity .3s;transition:opacity .3s}.online-prestige__img--loaded>img{opacity:1}@media screen and (max-width:480px){.online-prestige__img{width:7em;min-height:6em}}.online-prestige__folder{padding:1em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.online-prestige__folder>svg{width:4.4em !important;height:4.4em !important}.online-prestige__viewed{position:absolute;top:1em;left:1em;background:rgba(0,0,0,0.45);-webkit-border-radius:100%;border-radius:100%;padding:.25em;font-size:.76em}.online-prestige__viewed>svg{width:1.5em !important;height:1.5em !important}.online-prestige__episode-number{position:absolute;top:0;left:0;right:0;bottom:0;display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;-moz-box-pack:center;-ms-flex-pack:center;justify-content:center;font-size:2em}.online-prestige__loader{position:absolute;top:50%;left:50%;width:2em;height:2em;margin-left:-1em;margin-top:-1em;background:url(./img/loader.svg) no-repeat center center;-webkit-background-size:contain;-o-background-size:contain;background-size:contain}.online-prestige__head,.online-prestige__footer{display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-pack:justify;-webkit-justify-content:space-between;-moz-box-pack:justify;-ms-flex-pack:justify;justify-content:space-between;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center}.online-prestige__timeline{margin:.8em 0}.online-prestige__timeline>.time-line{display:block !important}.online-prestige__title{font-size:1.7em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:1;line-clamp:1;-webkit-box-orient:vertical}@media screen and (max-width:480px){.online-prestige__title{font-size:1.4em}}.online-prestige__time{padding-left:2em}.online-prestige__info{display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center}.online-prestige__info>*{overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:1;line-clamp:1;-webkit-box-orient:vertical}.online-prestige__quality{padding-left:1em;white-space:nowrap}.online-prestige__scan-file{position:absolute;bottom:0;left:0;right:0}.online-prestige__scan-file .broadcast__scan{margin:0}.online-prestige .online-prestige-split{font-size:.8em;margin:0 1em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.online-prestige.focus::after{content:'';position:absolute;top:-0.6em;left:-0.6em;right:-0.6em;bottom:-0.6em;-webkit-border-radius:.7em;border-radius:.7em;border:solid .3em #fff;z-index:-1;pointer-events:none}.online-prestige+.online-prestige{margin-top:1.5em}.online-prestige--folder .online-prestige__footer{margin-top:.8em}.online-prestige-watched{padding:1em}.online-prestige-watched__icon>svg{width:1.5em;height:1.5em}.online-prestige-watched__body{padding-left:1em;padding-top:.1em;display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}.online-prestige-watched__body>span+span::before{content:' ● ';vertical-align:top;display:inline-block;margin:0 .5em}.online-prestige-rate{display:-webkit-inline-box;display:-webkit-inline-flex;display:-moz-inline-box;display:-ms-inline-flexbox;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center}.online-prestige-rate>svg{width:1.3em !important;height:1.3em !important}.online-prestige-rate>span{font-weight:600;font-size:1.1em;padding-left:.7em}.online-empty{line-height:1.4}.online-empty__title{font-size:1.8em;margin-bottom:.3em}.online-empty__time{font-size:1.2em;font-weight:300;margin-bottom:1.6em}.online-empty__buttons{display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex}.online-empty__buttons>*+*{margin-left:1em}.online-empty__button{background:rgba(0,0,0,0.3);font-size:1.2em;padding:.5em 1.2em;-webkit-border-radius:.2em;border-radius:.2em;margin-bottom:2.4em}.online-empty__button.focus{background:#fff;color:black}.online-empty__templates .online-empty-template:nth-child(2){opacity:.5}.online-empty__templates .online-empty-template:nth-child(3){opacity:.2}.online-empty-template{background-color:rgba(255,255,255,0.3);padding:1em;display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-moz-box-align:center;-ms-flex-align:center;align-items:center;-webkit-border-radius:.3em;border-radius:.3em}.online-empty-template>*{background:rgba(0,0,0,0.3);-webkit-border-radius:.3em;border-radius:.3em}.online-empty-template__ico{width:4em;height:4em;margin-right:2.4em}.online-empty-template__body{height:1.7em;width:70%}.online-empty-template+.online-empty-template{margin-top:1em}\n        </style>\n    ");
+
     $('body').append(Lampa.Template.get('lampac_css', {}, true));
+    $('body').append(SkazUI.css);
 
     function resetTemplates() {
       Lampa.Template.add('lampac_prestige_full', "<div class=\"online-prestige online-prestige--full selector\">\n            <div class=\"online-prestige__img\">\n                <img alt=\"\">\n                <div class=\"online-prestige__loader\"></div>\n            </div>\n            <div class=\"online-prestige__body\">\n                <div class=\"online-prestige__head\">\n                    <div class=\"online-prestige__title\">{title}</div>\n                    <div class=\"online-prestige__time\">{time}</div>\n                </div>\n\n                <div class=\"online-prestige__timeline\"></div>\n\n                <div class=\"online-prestige__footer\">\n                    <div class=\"online-prestige__info\">{info}</div>\n                    <div class=\"online-prestige__quality\">{quality}</div>\n                </div>\n            </div>\n        </div>");
@@ -2003,8 +6911,8 @@ Lampa.SettingsApi.addParam({
       Lampa.Template.add('lampac_prestige_folder', "<div class=\"online-prestige online-prestige--folder selector\">\n            <div class=\"online-prestige__folder\">\n                <svg viewBox=\"0 0 128 112\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">\n                    <rect y=\"20\" width=\"128\" height=\"92\" rx=\"13\" fill=\"white\"></rect>\n                    <path d=\"M29.9963 8H98.0037C96.0446 3.3021 91.4079 0 86 0H42C36.5921 0 31.9555 3.3021 29.9963 8Z\" fill=\"white\" fill-opacity=\"0.23\"></path>\n                    <rect x=\"11\" y=\"8\" width=\"106\" height=\"76\" rx=\"13\" fill=\"white\" fill-opacity=\"0.51\"></rect>\n                </svg>\n            </div>\n            <div class=\"online-prestige__body\">\n                <div class=\"online-prestige__head\">\n                    <div class=\"online-prestige__title\">{title}</div>\n                    <div class=\"online-prestige__time\">{time}</div>\n                </div>\n\n                <div class=\"online-prestige__footer\">\n                    <div class=\"online-prestige__info\">{info}</div>\n                </div>\n            </div>\n        </div>");
       Lampa.Template.add('lampac_prestige_watched', "<div class=\"online-prestige online-prestige-watched selector\">\n            <div class=\"online-prestige-watched__icon\">\n                <svg width=\"21\" height=\"21\" viewBox=\"0 0 21 21\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">\n                    <circle cx=\"10.5\" cy=\"10.5\" r=\"9\" stroke=\"currentColor\" stroke-width=\"3\"/>\n                    <path d=\"M14.8477 10.5628L8.20312 14.399L8.20313 6.72656L14.8477 10.5628Z\" fill=\"currentColor\"/>\n                </svg>\n            </div>\n            <div class=\"online-prestige-watched__body\">\n                \n            </div>\n        </div>");
     }
-    var button = "<div class=\"full-start__button selector view--skaz lampac--button\" data-subtitle=\"".concat(manifst.name, " ").concat(manifst.version, "\">\n <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 50 51\"><circle cx=\"25\" cy=\"25\" r=\"23\" fill=\"none\" stroke=\"#7B68EE\" stroke-width=\"3\"></circle><circle cx=\"25\" cy=\"25\" r=\"20\" fill=\"#7B68EE\"></circle><path d=\"M24.757812 11.998047C30.071813 11.998047 33.514203 14.994953 34.283203 20.251953L30.080078 20.789062C30.080078 17.378062 28.162859 15.841797 24.755859 15.841797C21.970859 15.841797 18.994141 16.444969 18.994141 19.042969C18.994141 20.937969 20.6335 21.807875 26.3125 22.921875C30.3585 23.715875 35 25.297406 35 30.566406C35 34.158406 31.087719 38 25.261719 38C19.230719 38 15.569625 34.913828 14.640625 29.048828L18.892578 28.302734C18.892578 32.399734 21.118719 34.158203 25.261719 34.158203C28.808719 34.158203 31.174203 32.557406 31.158203 30.566406C31.143203 28.657406 30.003172 27.637547 25.576172 26.685547C20.946172 25.689547 15.152344 24.644969 15.152344 19.042969C15.152344 14.471969 20.102813 11.998047 24.757812 11.998047z\" fill=\"white\"></path></svg>\n\n        <span>#{title_online}</span>\n    </div>"); // нужна заглушка, а то при страте лампы говорит пусто
-    Lampa.Component.add('lampacskaz', component); //то же самое
+    var button = "<div class=\"full-start__button selector view--skaz lampac--button\" data-subtitle=\"".concat(manifst.name, " ").concat(manifst.version, "\">\n <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 50 51\"><circle cx=\"25\" cy=\"25\" r=\"23\" fill=\"none\" stroke=\"#7B68EE\" stroke-width=\"3\"></circle><circle cx=\"25\" cy=\"25\" r=\"20\" fill=\"#7B68EE\"></circle><path d=\"M24.757812 11.998047C30.071813 11.998047 33.514203 14.994953 34.283203 20.251953L30.080078 20.789062C30.080078 17.378062 28.162859 15.841797 24.755859 15.841797C21.970859 15.841797 18.994141 16.444969 18.994141 19.042969C18.994141 20.937969 20.6335 21.807875 26.3125 22.921875C30.3585 23.715875 35 25.297406 35 30.566406C35 34.158406 31.087719 38 25.261719 38C19.230719 38 15.569625 34.913828 14.640625 29.048828L18.892578 28.302734C18.892578 32.399734 21.118719 34.158203 25.261719 34.158203C28.808719 34.158203 31.174203 32.557406 31.158203 30.566406C31.143203 28.657406 30.003172 27.637547 25.576172 26.685547C20.946172 25.689547 15.152344 24.644969 15.152344 19.042969C15.152344 14.471969 20.102813 11.998047 24.757812 11.998047z\" fill=\"white\"></path></svg>\n\n        <span>#{title_online}</span>\n    </div>");
+    Lampa.Component.add('lampacskaz', component);
     resetTemplates();
 
     function addButton(e) {
@@ -2013,10 +6921,110 @@ Lampa.SettingsApi.addParam({
     btn.on('hover:enter', function() {
         resetTemplates();
         Lampa.Component.add('lampacskaz', component);
-        
+
         var id = Lampa.Utils.hash(e.movie.number_of_seasons ? e.movie.original_name : e.movie.original_title);
         var all = Lampa.Storage.get('clarification_search','{}');
-        
+
+        var isSeries = e.movie.number_of_seasons || e.movie.name;
+        var continueEnabled = Lampa.Storage.field('lampac_continue_play') === true;
+        var file_id = Lampa.Utils.hash(e.movie.number_of_seasons ? e.movie.original_name : e.movie.original_title);
+        var watched = Lampa.Storage.cache('online_watched_last', 5000, {});
+        var watchedData = watched[file_id];
+
+        if (SkazUI.enabled()) {
+          var resume_source = '';
+          if (watchedData && watchedData.balanser && (!isSeries || (watchedData.season && watchedData.episode))) {
+            resume_source = watchedData.balanser;
+            var last_balanser_map = Lampa.Storage.cache('online_last_balanser', 3000, {});
+            last_balanser_map[e.movie.id] = watchedData.balanser;
+            Lampa.Storage.set('online_last_balanser', last_balanser_map);
+
+            var resume_choice = Lampa.Storage.cache('online_choice_' + watchedData.balanser, 3000, {});
+            if (!resume_choice[e.movie.id]) resume_choice[e.movie.id] = {};
+            if (isSeries) {
+              var resume_season = (parseInt(watchedData.season) || 1) - 1;
+              if (resume_season < 0) resume_season = 0;
+              resume_choice[e.movie.id].season = resume_season;
+            }
+            if (watchedData.voice_name) resume_choice[e.movie.id].voice_name = watchedData.voice_name;
+            Lampa.Storage.set('online_choice_' + watchedData.balanser, resume_choice);
+          }
+
+          Lampa.Activity.push({
+            url: '',
+            title: Lampa.Lang.translate('title_online'),
+            component: 'lampacskaz',
+            search: all[id] ? all[id] : e.movie.title,
+            search_one: e.movie.title,
+            search_two: e.movie.original_title,
+            movie: e.movie,
+            page: 1,
+            clarification: all[id] ? true : false,
+            lampac_resume_source: resume_source
+          });
+          return;
+        }
+
+        if (isSeries && continueEnabled && watchedData && watchedData.season && watchedData.episode) {
+          var line = [];
+          if (watchedData.balanser_name) line.push(watchedData.balanser_name);
+          if (watchedData.voice_name) line.push(watchedData.voice_name);
+          line.push(Lampa.Lang.translate('torrent_serial_season') + ' ' + watchedData.season);
+          line.push(Lampa.Lang.translate('torrent_serial_episode') + ' ' + watchedData.episode);
+
+          Lampa.Select.show({
+            title: Lampa.Lang.translate('lampac_continue_watch'),
+            items: [
+              { title: '▶ ' + Lampa.Lang.translate('lampac_continue_yes') + ' (' + line.join(' · ') + ')', continue_yes: true },
+              { title: Lampa.Lang.translate('lampac_continue_no'), continue_no: true }
+            ],
+            onBack: function() {
+              Lampa.Controller.toggle('content');
+            },
+            onSelect: function(sel) {
+              Lampa.Select.close();
+
+              if (sel.continue_yes && watchedData.balanser) {
+                var last_select_balanser = Lampa.Storage.cache('online_last_balanser', 3000, {});
+                last_select_balanser[e.movie.id] = watchedData.balanser;
+                Lampa.Storage.set('online_last_balanser', last_select_balanser);
+
+                var choiceData = Lampa.Storage.cache('online_choice_' + watchedData.balanser, 3000, {});
+                if (!choiceData[e.movie.id]) choiceData[e.movie.id] = {};
+                var seasonIdx = (parseInt(watchedData.season) || 1) - 1;
+                if (seasonIdx < 0) seasonIdx = 0;
+                choiceData[e.movie.id].season = seasonIdx;
+                if (watchedData.voice_name) choiceData[e.movie.id].voice_name = watchedData.voice_name;
+                Lampa.Storage.set('online_choice_' + watchedData.balanser, choiceData);
+
+                Lampa.Activity.push({
+                  url: '',
+                  title: Lampa.Lang.translate('title_online'),
+                  component: 'lampacskaz',
+                  search: all[id] ? all[id] : e.movie.title,
+                  search_one: e.movie.title,
+                  search_two: e.movie.original_title,
+                  movie: e.movie,
+                  page: 1,
+                  clarification: all[id] ? true : false,
+                  lampac_continue_episode: parseInt(watchedData.episode) || 1
+                });
+              } else {
+                Lampa.Activity.push({
+                  url: '',
+                  title: Lampa.Lang.translate('title_online'),
+                  component: 'lampacskaz',
+                  search: all[id] ? all[id] : e.movie.title,
+                  search_one: e.movie.title,
+                  search_two: e.movie.original_title,
+                  movie: e.movie,
+                  page: 1,
+                  clarification: all[id] ? true : false
+                });
+              }
+            }
+          });
+        } else {
         Lampa.Activity.push({
             url: '',
             title: Lampa.Lang.translate('title_online'),
@@ -2028,17 +7036,18 @@ Lampa.SettingsApi.addParam({
             page: 1,
             clarification: all[id] ? true : false
         });
+        }
     });
 
     if (Lampa.Storage.field('skazonline_button_first')) {
         var activity = Lampa.Activity.active().activity.render();
         var buttons_container = activity.find('.full-start-new__buttons');
-        
+
         if (buttons_container.length) {
-            // Новый интерфейс — prepend в контейнер кнопок
+
             buttons_container.prepend(btn);
         } else if (activity.find('.full-start__button').length) {
-            // Старый интерфейс — перед первой кнопкой
+
             activity.find('.full-start__button').first().before(btn);
         } else {
             e.render.before(btn);
@@ -2064,17 +7073,16 @@ Lampa.SettingsApi.addParam({
       }
     } catch (e) {}
     if (Lampa.Manifest.app_digital >= 177) {
-      var balansers_sync = ["filmix", 'filmixtv', "fxapi", "rezka", "rhsprem", "lumex", "videodb", "collaps", "collaps-dash", "hdvb", "zetflix", "kodik", "ashdi", "kinoukr", "kinotochka", "remux", "iframevideo", "cdnmovies", "anilibria", "animedia", "animego", "animevost", "animebesst", "redheadsound", "alloha", "animelib", "moonanime", "kinopub", "vibix", "vdbmovies", "fancdn", "cdnvideohub", "vokino", "rc/filmix", "rc/fxapi", "rc/rhs", "vcdn", "videocdn", "mirage", "hydraflix","videasy","vidsrc","movpi","vidlink","twoembed","autoembed","smashystream","autoembed","rgshows", "pidtor", "videoseed", "iptvonline", "veoveo"];
-      balansers_sync.forEach(function(name) {
-        Lampa.Storage.sync('online_choice_' + name, 'object_object');
-      });
+      var balansers_sync = ["filmix", "filmixtv", "fxapi", "rezka", "rhsprem", "lumex", "videodb", "collaps", "collaps-dash", "hdvb", "zetflix", "kodik", "ashdi", "kinoukr", "kinotochka", "remux", "iframevideo", "cdnmovies", "anilibria", "animedia", "animego", "animevost", "animebesst", "redheadsound", "alloha", "animelib", "moonanime", "kinopub", "vibix", "vdbmovies", "fancdn", "cdnvideohub", "vokino", "rc/filmix", "rc/fxapi", "rc/rhs", "vcdn", "videocdn", "mirage", "hydraflix", "videasy", "vidsrc", "movpi", "vidlink", "twoembed", "autoembed", "smashystream", "rgshows", "pidtor", "videoseed", "iptvonline", "veoveo", "kinoteatrkg", "mirkino", "xvideocdnultra", "xvideocdn", "xvideocdn60fps", "kinogo", "rutubemovie", "vkmovie", "solntse", "geosaitebi", "lordfilm", "zetflixdb", "sakhtv", "kinobase", "asiage", "zagonka"];
+      balansers_sync.forEach(syncBalanser);
       Lampa.Storage.sync('online_watched_last', 'object_object');
+      Lampa.Storage.sync('online_last_balanser', 'object_object');
+      Lampa.Storage.sync('z01_season_last', 'object_object');
+      Lampa.Storage.sync('z01_reach', 'object_object');
+      Lampa.Storage.sync('online_view', 'object_array');
+      Lampa.Storage.sync('lampac_continue_play', 'bool');
     }
   }
   if (!window.onlyskaz_plugin) startPlugin();
-  	  $.getScript('http://skaz.tv/lampac-src-filter.js');
-	  if (Lampa.Storage.get('online_skaz2')==true) {
-		$.getScript('http://skaz.tv/play.js');
-	}
-
+  
 })();
