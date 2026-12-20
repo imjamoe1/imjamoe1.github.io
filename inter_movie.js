@@ -15,7 +15,7 @@
       'img': 'https://bylampa.github.io/img/tur_serials.jpg',
       'request': 'discover/tv?first_air_date.gte=2020-01-01&without_genres=16&with_original_language=tr&vote_average.gte=6&vote_average.lte=10&first_air_date.lte=' + _0x572c7e
     }, {
-      'title': "Індійські фільми by '' ®️",
+      'title': "Індійські фільми",
       'img': "https://bylampa.github.io/img/ind_films.jpg",
       'request': 'discover/movie?primary_release_date.gte=2020-01-01&without_genres=16&with_original_language=hi&vote_average.gte=6&vote_average.lte=10&first_air_date.lte=' + _0x572c7e
     }, {
