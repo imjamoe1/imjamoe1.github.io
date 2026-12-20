@@ -4,25 +4,37 @@
     var connect_host = '{localhost}';
 
     function reguest(params, callback) {
-      if (params.ffprobe && params.path.split('.').pop() !== 'mp4') {
+      if (params.ffprobe && params.path && params.path.split('.').pop() !== 'mp4') {
         setTimeout(function () {
           callback({
             streams: params.ffprobe
           });
         }, 200);
-      } else {
+        return;
+      }
+
+      if (params.torrent_hash) {
         if (connect_host == '{localhost}') connect_host = '185.204.0.61';
         var socket = new WebSocket('ws://' + connect_host + ':8080/?' + params.torrent_hash + '&index=' + params.id);
         socket.addEventListener('message', function (event) {
           socket.close();
           var json = {};
-
-          try {
-            json = JSON.parse(event.data);
-          } catch (e) {}
-
+          try { json = JSON.parse(event.data); } catch (e) {}
           if (json.streams) callback(json);
         });
+        return;
+      }
+
+      if (params.url) {
+        if (connect_host == '{localhost}') connect_host = '185.204.0.61';
+        var socket2 = new WebSocket('ws://' + connect_host + ':8080/?url=' + encodeURIComponent(params.url));
+        socket2.addEventListener('message', function (event) {
+          socket2.close();
+          var json = {};
+          try { json = JSON.parse(event.data); } catch (e) {}
+          if (json.streams) callback(json);
+        });
+        return;
       }
     }
 
@@ -162,7 +174,7 @@
     }
 
     Lampa.Player.listener.follow('start', function (data) {
-      if (data.torrent_hash) subscribeTracks(data);
+      subscribeTracks(data);
     });
 
 })();
