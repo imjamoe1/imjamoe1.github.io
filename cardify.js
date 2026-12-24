@@ -1384,7 +1384,7 @@
       if (!play || play.offsetParent === null) reveal_timer = setTimeout(reveal, 120);
       var t = row.querySelector('.view--torrent');
       if (!t || t.parentNode !== row) return;
-      if (row.firstElementChild !== t) row.insertBefore(t, row.firstElementChild);
+      //if (row.firstElementChild !== t) row.insertBefore(t, row.firstElementChild);
       if (focused) return;
       focused = true;
       setTimeout(function () {
@@ -1716,7 +1716,7 @@
     Follow.get(Type.de([102, 117, 108, 108]), function (e) {
       if (Type.co(e)) {
         Follow.skodf(e);
-        // torrentsFirst(e.object.activity.render());
+        torrentsFirst(e.object.activity.render());
         restoreShots(e);
         // opened from a home-screen preview: keep the video visible instead of flashing the backdrop
         if (Browse.handover_id && e.data && e.data.movie && e.data.movie.id == Browse.handover_id) e.object.activity.render().find('.full-start__background').addClass('nodisplay');
