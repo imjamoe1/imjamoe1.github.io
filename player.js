@@ -26396,7 +26396,7 @@ Error generating stack: ` + e.message + `
     var og = [`0.25`, `0.50`, `0.75`, `default`, `1.25`, `1.50`, `1.75`, `2`]
       , sg = [`default`, `cover`, `fill`, `s115`, `s130`, `v115`, `v130`];
     function cg(e) {
-        return e === "default" ? v(`Обычная##скорость`) : x(parseFloat(e)) + `×`
+        return e === "default" ? v(`Обычная`) : x(parseFloat(e)) + `×`
     }
     function lg(e) {
         return pr(`player_size_` + e + `_title`, e === "default" ? v(`По умолчанию`) : e)
@@ -28606,7 +28606,7 @@ Error generating stack: ` + e.message + `
                     children: [e.step, !e.failed && r > 2 && (0,
                     G.jsx)(`span`, {
                         className: `lpx-hop__time`,
-                        children: v(`{n} с##секунды`, {
+                        children: v(`{n} с`, {
                             n: r
                         })
                     })]
@@ -29386,7 +29386,7 @@ Error generating stack: ` + e.message + `
                     G.jsx)(ph, {})
                 }), (0,
                 G.jsx)(U_, {
-                    label: t.paused ? v(`Смотреть##плеер`) : v(`Пауза`),
+                    label: t.paused ? v(`Смотреть`) : v(`Пауза`),
                     className: Z(`lpx-btn--big`, tt),
                     onClick: () => {
                         B.playPause(),
