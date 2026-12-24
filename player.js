@@ -29498,7 +29498,7 @@ Error generating stack: ` + e.message + `
                         G.jsxs)(G.Fragment, {
                             children: [(0,
                             G.jsx)(U_, {
-                                label: t.paused ? v(`Смотреть##плеер`) : v(`Пауза`),
+                                label: t.paused ? v(`Смотреть`) : v(`Пауза`),
                                 tip: `start`,
                                 className: tt,
                                 onClick: B.playPause,
