@@ -25,7 +25,8 @@
     var allButtonsCache = [];
     var allButtonsOriginal = [];
     var currentContainer = null;
-    var platformsObserver = null;
+    var currentFocusedButtonId = null;
+    var currentPageName = null;
 
     // ========== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ==========
 
@@ -133,7 +134,7 @@
         applyColoredIcons();
     }
 
-    // ========== ФУНКЦИИ ДЛЯ РЕЖИМОВ ОТОБРАЖЕНИЯ КНОПОК (1/2/3) ==========
+    // ========== ФУНКЦИИ ДЛЯ РЕЖИМОВ ОТОБРАЖЕНИЯ КНОПОК ==========
 
     function getButtonDisplayModes() {
         return Lampa.Storage.get('button_display_modes', {});
@@ -174,16 +175,10 @@
         var coloredLogos = getColoredLogos();
         
         if (coloredLogos) {
-            // Включаем цветные иконки
             replaceIcons();
-            
-            // Наблюдатель за изменениями DOM
             setupIconObserver();
         } else {
-            // Выключаем цветные иконки - возвращаем оригинальные
             restoreOriginalIcons();
-            
-            // Останавливаем наблюдение
             if (window.iconObserver) {
                 window.iconObserver.disconnect();
                 window.iconObserver = null;
@@ -249,12 +244,10 @@
     function restoreOriginalIcons() {
         if (!currentContainer) return;
         
-        // Удаляем замененные иконки
         currentContainer.find('svg[data-replaced="true"]').each(function() {
             var $this = $(this);
             var $button = $this.closest('.full-start__button');
             
-            // Находим оригинальную иконку
             var btnId = getButtonId($button);
             var originalBtn = findButton(btnId);
             
@@ -272,7 +265,6 @@
             window.iconObserver.disconnect();
         }
         
-        // Наблюдатель за изменениями DOM для обновления иконок
         var observer = new MutationObserver(function(mutations) {
             var shouldUpdate = false;
             mutations.forEach(function(mutation) {
@@ -323,6 +315,11 @@
             return 'showy_online_button';
         }
         
+        // Особый случай для кнопки рейтинга - используем фиксированный ID
+        if (classes.indexOf('button--rating') !== -1 || classes.indexOf('view--rating') !== -1) {
+            return 'button--rating';
+        }
+        
         var viewClasses = classes.split(' ').filter(function(c) { 
             return c.indexOf('view--') === 0 || c.indexOf('button--') === 0; 
         }).join('_');
@@ -341,6 +338,13 @@
     }
 
     function getButtonId(button) {
+        // Проверяем, является ли кнопка кнопкой рейтинга
+        var classes = button.attr('class') || '';
+        if (classes.indexOf('button--rating') !== -1 || classes.indexOf('view--rating') !== -1) {
+            // Для кнопки рейтинга всегда используем фиксированный ID
+            return 'button--rating';
+        }
+        
         var stableId = button.attr('data-stable-id');
         if (!stableId) {
             stableId = generateButtonId(button);
@@ -500,7 +504,6 @@
 
     function applyButtonAnimation(buttons) {
         buttons.forEach(function(btn, index) {
-
             btn.css({
                 'opacity': '0',
                 'animation': 'button-fade-in 0.4s ease forwards',
@@ -510,22 +513,6 @@
     }
 
     // ========== ЭЛЕМЕНТЫ ИНТЕРФЕЙСА ==========
-
-    function createEditButton() {
-        var btn = $('<div class="full-start__button selector button--edit-order" style="order: 9999;">' +
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 29" fill="none"><use xlink:href="#sprite-edit"></use></svg>' +
-            '</div>');
-
-        btn.on('hover:enter', function() {
-            openEditDialog();
-        });
-
-        if (Lampa.Storage.get('buttons_editor_enabled') === false) {
-            btn.hide();
-        }
-
-        return btn;
-    }
 
     function capitalize(str) {
         if (!str) return str;
@@ -546,6 +533,11 @@
         var text = btn.find('span').text().trim();
         var classes = btn.attr('class') || '';
         var subtitle = btn.attr('data-subtitle') || '';
+        
+        // Для кнопки рейтинга используем специальное название
+        if (btnId === 'button--rating') {
+            return 'Оценить';
+        }
         
         if (!text) {
             var viewClass = classes.split(' ').find(function(c) { 
@@ -619,46 +611,73 @@
         setItemOrder(order);
     }
 
-    // ========== ДИАЛОГИ ==========
+    // ========== ГЛАВНАЯ ФУНКЦИЯ РЕДАКТОРА ==========
 
-    function openEditDialog() {
-        if (currentContainer) {
-            var categories = categorizeButtons(currentContainer);
-            var allButtons = []
-                .concat(categories.online)
-                .concat(categories.torrent)
-                .concat(categories.trailer)
-                .concat(categories.rating)
-                .concat(categories.favorite)
-                .concat(categories.subscribe)
-                .concat(categories.book)
-                .concat(categories.reaction)
-                .concat(categories.other);
-            
-            allButtons = sortByCustomOrder(allButtons);
-            allButtons = mergeOriginalButtons(allButtons);
-            allButtons = sortByCustomOrder(allButtons);
-            allButtonsCache = allButtons;
-            
-            var colors = getColors();
-            var buttonsInColors = [];
-            colors.forEach(function(color) {
-                buttonsInColors = buttonsInColors.concat(color.buttons);
-            });
-            
-            var filteredButtons = allButtons.filter(function(btn) {
-                return buttonsInColors.indexOf(getButtonId(btn)) === -1;
-            });
-            
-            currentButtons = filteredButtons;
+    function openEditor(cardElement, focusedButtonId, pageName) {
+        if (!cardElement || !cardElement.length || !cardElement[0]) {
+            return;
         }
+
+        currentContainer = cardElement;
         
+        if (pageName) {
+            currentPageName = pageName;
+        } else {
+            var enabled = Lampa.Controller.enabled();
+            currentPageName = enabled ? enabled.name : 'content';
+        }
+
+        if (!focusedButtonId) {
+            var focused = cardElement.find('.full-start__button.focus');
+            if (focused && focused.length) {
+                currentFocusedButtonId = getButtonId(focused);
+            }
+        } else {
+            currentFocusedButtonId = focusedButtonId;
+        }
+
+        var targetContainer = cardElement.find('.full-start-new__buttons');
+        if (!targetContainer.length) {
+            Lampa.Noty.show('В карточке нет кнопок');
+            return;
+        }
+
+        // Собираем кнопки
+        var categories = categorizeButtons(cardElement);
+        var allButtons = []
+            .concat(categories.online)
+            .concat(categories.torrent)
+            .concat(categories.trailer)
+            .concat(categories.rating)
+            .concat(categories.favorite)
+            .concat(categories.subscribe)
+            .concat(categories.book)
+            .concat(categories.reaction)
+            .concat(categories.other);
+        
+        allButtons = sortByCustomOrder(allButtons);
+        allButtons = mergeOriginalButtons(allButtons);
+        allButtons = sortByCustomOrder(allButtons);
+        allButtonsCache = allButtons;
+        
+        var colors = getColors();
+        var buttonsInColors = [];
+        colors.forEach(function(color) {
+            buttonsInColors = buttonsInColors.concat(color.buttons);
+        });
+        
+        var filteredButtons = allButtons.filter(function(btn) {
+            return buttonsInColors.indexOf(getButtonId(btn)) === -1;
+        });
+        
+        currentButtons = filteredButtons;
+        
+        // Строим интерфейс
         var list = $('<div class="menu-edit-list"></div>');
         var hidden = getHiddenButtons();
         var colors = getColors();
         var itemOrder = getItemOrder();
 
-        // Добавляем переключатель режимов отображения
         var currentMode = getViewMode();
         var modeBtn = $('<div class="selector viewmode-switch">' +
             '<div style="text-align: center; padding: 1em;">Вид кнопок: ' + MODES[currentMode] + '</div>' +
@@ -682,7 +701,6 @@
         
         list.append(modeBtn);
 
-        // Добавляем переключатель цветных логотипов
         var coloredLogos = getColoredLogos();
         var logosBtn = $('<div class="selector colored-logos-switch">' +
             '<div style="text-align: center; padding: 1em;">Цветные лого: ' + (coloredLogos ? 'Да' : 'Нет') + '</div>' +
@@ -797,7 +815,7 @@
                                 Lampa.Noty.show('Цвет переименован');
                             }
                         }
-                        openEditDialog();
+                        openEditor(currentContainer, currentFocusedButtonId, currentPageName);
                     });
                 }, 100);
             });
@@ -856,7 +874,7 @@
                         currentContainer.data('buttons-processed', false);
                         reorderButtons(currentContainer);
                         setTimeout(function() {
-                            openEditDialog();
+                            openEditor(currentContainer, currentFocusedButtonId, currentPageName);
                         }, 100);
                     }
                 }, 50);
@@ -907,7 +925,6 @@
             item.data('buttonId', btnId);
             item.data('itemType', 'button');
 
-            // Обработчик для кнопки 1/2/3
             item.find('.menu-edit-list__display-mode').on('hover:enter', function() {
                 var currentMode = parseInt($(this).attr('data-mode')) || 1;
                 var newMode = currentMode >= 3 ? 1 : currentMode + 1;
@@ -975,7 +992,7 @@
                             setRenamedButtons(renamedButtons);
                             Lampa.Noty.show('Кнопка переименована');
                         }
-                        openEditDialog();
+                        openEditor(currentContainer, currentFocusedButtonId, currentPageName);
                     });
                 }, 100);
             });
@@ -1101,7 +1118,7 @@
         $('body').addClass('btns-plugin-open');
         
         Lampa.Modal.open({
-            title: 'Порядок кнопок',
+            title: 'Редактор кнопок',
             html: list,
             size: 'small',
             scroll_to_center: true,
@@ -1309,12 +1326,7 @@
                     if (insertBefore && insertBefore.length) {
                         btn.insertBefore(insertBefore);
                     } else {
-                        var editBtn = targetContainer.find('.button--edit-order');
-                        if (editBtn.length) {
-                            btn.insertBefore(editBtn);
-                        } else {
-                            targetContainer.append(btn);
-                        }
+                        targetContainer.append(btn);
                     }
                     visibleButtons.push(btn);
                 }
@@ -1350,15 +1362,8 @@
 
         applyButtonAnimation(visibleButtons);
 
-        var editBtn = targetContainer.find('.button--edit-order');
-        if (editBtn.length) {
-            editBtn.detach();
-            targetContainer.append(editBtn);
-        }
-
         saveOrder();
         
-        // Применяем цветные иконки если нужно
         if (getColoredLogos()) {
             setTimeout(function() {
                 replaceIcons();
@@ -1527,7 +1532,7 @@
             onBack: function() {
                 Lampa.Modal.close();
                 updateColorIcon(color);
-                openEditDialog();
+                openEditor(currentContainer, currentFocusedButtonId, currentPageName);
             }
         });
     }
@@ -1601,7 +1606,6 @@
         currentContainer = container;
         container.find('button--edit-order', 'button--color', 'button--play').remove();
 
-        // ДОБАВЛЯЕМ ЗАДЕРЖКУ ЗАГРУЗКИ КОНТЕЙНЕРА КНОПОК - 500 миллисекунд (0.5 секунды)
         setTimeout(function() {
             var categories = categorizeButtons(container);
             
@@ -1754,10 +1758,6 @@
                 });
             }
 
-            var editButton = createEditButton();
-            targetContainer.append(editButton);
-            visibleButtons.push(editButton);
-
             var viewmode = getViewMode();
             targetContainer.removeClass('icons-only always-text');
             if (viewmode === 'icons') targetContainer.addClass('icons-only');
@@ -1765,7 +1765,6 @@
 
             applyButtonAnimation(visibleButtons);
             
-            // Применяем цветные иконки если нужно
             if (getColoredLogos()) {
                 setTimeout(function() {
                     replaceIcons();
@@ -1776,7 +1775,7 @@
             setTimeout(function() {
                 setupButtonNavigation(container);
             }, 100);
-        }, 150); // ЗДЕСЬ ЗАДЕРЖКА 500 МИЛЛИСЕКУНД
+        }, 150);
 
         return true;
     }
@@ -1850,7 +1849,6 @@
             '.full-start-new__buttons .full-start__button.button-mode-3 span {' +
                 'display: inline !important;' +
             '}' +         
-            // Стили для кнопок в редакторе
             '.colored-logos-switch, .viewmode-switch { background: rgba(100,100,255,0.3); margin: 0 0 1em 0; border-radius: 0.3em; }' +
             '.colored-logos-switch.focus, .viewmode-switch.focus { border: 3px solid rgba(255,255,255,0.8); }' +
             '.menu-edit-list__delete, .menu-edit-list__rename, .menu-edit-list__edit-content { width: 2.4em; height: 2.4em; display: flex; align-items: center; justify-content: center; cursor: pointer; }' +
@@ -1888,6 +1886,7 @@
         '</style>');
         $('body').append(style);
 
+        // Слушаем событие "full" для перехвата рендеринга карточки
         Lampa.Listener.follow('full', function(e) {
             if (e.type !== 'complite') return;
 
@@ -1905,7 +1904,7 @@
                             if (targetContainer.length) {
                                 setTimeout(function() {
                                     targetContainer.removeClass('buttons-loading');
-                                }, 200); // Чуть больше чем задержка в reorderButtons
+                                }, 200);
                                 refreshController();
                             }
                         }
@@ -1916,49 +1915,35 @@
                     }
                 }
             }, 400);
+
+            // Навешиваем обработчик долгого нажатия для всех кнопок (как в оригинале)
+            setTimeout(function() {
+                try {
+                    var buttons = container.find('.full-start__button');
+                    buttons.off("hover:long").on("hover:long", function() {
+                        openEditor(container);
+                    });
+                } catch (e) {
+                    // Игнорируем ошибки
+                }
+            }, 100);
         });
     }
 
-    // ========== НАСТРОЙКИ ==========
+    // ========== ЭКСПОРТ ФУНКЦИИ ДЛЯ ВНЕШНЕГО ВЫЗОВА ==========
 
-    if (Lampa.SettingsApi) {
-        Lampa.SettingsApi.addParam({
-            component: 'interface',
-            param: {
-                name: 'buttons_editor_enabled',
-                type: 'trigger',
-                default: true
-            },
-            field: {
-                name: 'Редактор кнопок'
-            },
-            onChange: function(value) {
-                setTimeout(function() {
-                    var currentValue = Lampa.Storage.get('buttons_editor_enabled', true);
-                    if (currentValue) {
-                        $('.button--edit-order').show();
-                        Lampa.Noty.show('Редактор кнопок включен');
-                    } else {
-                        $('.button--edit-order').hide();
-                        Lampa.Noty.show('Редактор кнопок выключен');
-                    }
-                }, 100);
-            },
-            onRender: function(element) {
-                setTimeout(function() {
-                    var menuAlwaysElement = $('.settings-param[data-name="menu_always"]');
-                    if (menuAlwaysElement.length) {
-                        element.insertAfter(menuAlwaysElement);
-                    } else {
-                        var lastElement = $('div[data-component="interface"] .settings-param').last();
-                        if (lastElement.length) {
-                            element.insertAfter(lastElement);
-                        }
-                    }
-                }, 0);
-            }
-        });
-    }
+    window.openButtonEditor = function() {
+        var activeCard = $('.full-start-card.active, .full-start-card.focus, .activity-container .active');
+        if (activeCard.length) {
+            openEditor(activeCard);
+        } else {
+            Lampa.Noty.show('Откройте карточку контента');
+        }
+    };
+
+    window.cardButtonsEditor = {
+        open: window.openButtonEditor
+    };
 
     init();
 
