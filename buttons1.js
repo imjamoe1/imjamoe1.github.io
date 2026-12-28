@@ -1,7 +1,7 @@
 (function() {
     'use strict';
 
-    var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play'];
+    var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play', 'button--continue-watch', 'continue--online', 'continue--torrent'];
     
     var DEFAULT_GROUPS = [
         { name: 'online', patterns: ['online', 'lampac', 'modss', 'showy'], label: 'Онлайн' },
@@ -1783,11 +1783,17 @@
     // ========== НАВИГАЦИЯ И ОБНОВЛЕНИЕ ==========
 
     function setupButtonNavigation(container) {
-        if (Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
-            try {
+        if (!Lampa.Controller || typeof Lampa.Controller.toggle !== 'function') return;
+        try {
+            var enabled = Lampa.Controller.enabled();
+            var name = enabled && enabled.name ? enabled.name : 'full_start';
+            if (name === 'full_start' || name === 'content' || name === 'history') {
+                Lampa.Controller.toggle(name);
+            } else {
                 Lampa.Controller.toggle('full_start');
-            } catch(e) {}
-        }
+            }
+        } catch (e) {}
+      }
     }
 
     function refreshController() {
