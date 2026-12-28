@@ -231,7 +231,7 @@
                             <path d="M895 4306 c-16 -7 -59 -44 -95 -82 -284 -302 -487 -669 -586 -1060 -57 -227 -69 -330 -69 -604 0 -274 12 -377 69 -604 86 -339 253 -666 483 -943 156 -189 209 -225 300 -208 49 9 109 69 118 118 13 67 -1 103 -72 180 -389 422 -583 908 -583 1457 0 551 193 1032 584 1459 45 48 67 81 72 105 24 131 -102 234 -221 182z"/>
                             <path d="M4095 4306 c-41 -18 -83 -69 -91 -111 -12 -65 3 -102 73 -178 388 -422 583 -909 583 -1457 0 -548 -195 -1035 -583 -1457 -71 -77 -85 -113 -72 -180 9 -49 69 -109 118 -118 77 -15 105 -1 199 96 272 279 482 659 583 1053 58 225 70 331 70 606 0 275 -12 381 -70 606 -101 394 -301 756 -585 1058 -88 94 -148 116 -225 82z"/>
                             <path d="M1525 3695 c-83 -28 -274 -269 -364 -458 -53 -111 -95 -234 -123 -358 -20 -91 -23 -130 -23 -319 0 -189 3 -228 23 -319 28 -124 70 -247 123 -358 92 -193 290 -440 371 -461 102 -27 198 46 198 151 0 60 -8 76 -83 157 -32 36 -83 101 -112 145 -142 215 -205 425 -205 685 0 260 63 470 205 685 29 44 80 109 112 145 75 81 83 97 83 158 0 107 -103 181 -205 147z"/>
-                            <path d ="M3513 3700 c-76 -17 -123 -76 -123 -153 0 -60 8 -76 83 -157 153 -168 262 -390 302 -614 19 -114 19 -318 0 -432 -40 -224 -149 -446 -302 -614 -75 -81 -83 -97 -83 -157 0 -105 96 -178 198 -151 81 21 279 268 371 461 53 111 95 234 123 358 20 91 23 130 23 319 0 189 -3 228 -23 319 -61 273 -193 531 -367 719 -88 95 -133 118 -202 102z"/>
+                            <path d="M3513 3700 c-76 -17 -123 -76 -123 -153 0 -60 8 -76 83 -157 153 -168 262 -390 302 -614 19 -114 19 -318 0 -432 -40 -224 -149 -446 -302 -614 -75 -81 -83 -97 -83 -157 0 -105 96 -178 198 -151 81 21 279 268 371 461 53 111 95 234 123 358 20 91 23 130 23 319 0 189 -3 228 -23 319 -61 273 -193 531 -367 719 -88 95 -133 118 -202 102z"/>
                             <path d="M2435 3235 c-417 -77 -668 -518 -519 -912 111 -298 421 -488 723 -445 326 46 557 277 603 603 41 289 -136 595 -412 710 -130 55 -260 69 -395 44z m197 -316 c77 -17 137 -50 190 -107 57 -61 83 -110 98 -190 22 -111 -12 -222 -96 -312 -138 -148 -359 -156 -510 -18 -96 88 -138 210 -114 330 16 82 42 132 99 191 52 55 97 81 174 102 65 17 92 18 159 4z"/>
                         </g>
                     </svg>
@@ -273,7 +273,7 @@
                         var node = mutation.addedNodes[i];
                         if (node.nodeType === 1) {
                             var $node = $(node);
-                            if ($node.hasClass('full-start__button') || 
+                            if ($node.hasClass('full-start__button') ||
                                 $node.find('.full-start__button').length > 0) {
                                 shouldUpdate = true;
                                 break;
@@ -315,13 +315,12 @@
             return 'showy_online_button';
         }
 
-        // Особый случай для кнопки рейтинга - используем фиксированный ID
         if (classes.indexOf('button--rating') !== -1 || classes.indexOf('view--rating') !== -1) {
             return 'button--rating';
         }
 
-        var viewClasses = classes.split(' ').filter(function(c) { 
-            return c.indexOf('view--') === 0 || c.indexOf('button--') === 0; 
+        var viewClasses = classes.split(' ').filter(function(c) {
+            return c.indexOf('view--') === 0 || c.indexOf('button--') === 0;
         }).join('_');
 
         if (!viewClasses && !text) {
@@ -338,10 +337,8 @@
     }
 
     function getButtonId(button) {
-        // Проверяем, является ли кнопка кнопкой рейтинга
         var classes = button.attr('class') || '';
         if (classes.indexOf('button--rating') !== -1 || classes.indexOf('view--rating') !== -1) {
-            // Для кнопки рейтинга всегда используем фиксированный ID
             return 'button--rating';
         }
 
@@ -408,7 +405,7 @@
     }
 
     function categorizeButtons(container) {
-        var allButtons = container.find('.full-start__button').not('.button--edit-order, .button--color, .button--play');
+        var allButtons = container.find('.full-start__button');
 
         var categories = {
             online: [],
@@ -505,7 +502,6 @@
     function applyButtonAnimation(buttons) {
         buttons.forEach(function(btn, index) {
             btn.css({
-                'opacity': '0',
                 'animation': 'button-fade-in 0.4s ease forwards',
                 'animation-delay': (index * 0.08) + 's'
             });
@@ -534,14 +530,13 @@
         var classes = btn.attr('class') || '';
         var subtitle = btn.attr('data-subtitle') || '';
 
-        // Для кнопки рейтинга используем специальное название
         if (btnId === 'button--rating') {
             return 'Оценить';
         }
 
         if (!text) {
-            var viewClass = classes.split(' ').find(function(c) { 
-                return c.indexOf('view--') === 0 || c.indexOf('button--') === 0; 
+            var viewClass = classes.split(' ').find(function(c) {
+                return c.indexOf('view--') === 0 || c.indexOf('button--') === 0;
             });
             if (viewClass) {
                 text = viewClass.replace('view--', '').replace('button--', '').replace(/_/g, ' ');
@@ -564,8 +559,8 @@
                 return text + ' <span style="opacity:0.5">(' + subtitle.substring(0, 30) + ')</span>';
             }
 
-            var viewClass = classes.split(' ').find(function(c) { 
-                return c.indexOf('view--') === 0; 
+            var viewClass = classes.split(' ').find(function(c) {
+                return c.indexOf('view--') === 0;
             });
             if (viewClass) {
                 var identifier = viewClass.replace('view--', '').replace(/_/g, ' ');
@@ -642,7 +637,6 @@
             return;
         }
 
-        // Собираем кнопки
         var categories = categorizeButtons(cardElement);
         var allButtons = []
             .concat(categories.online)
@@ -672,10 +666,8 @@
 
         currentButtons = filteredButtons;
 
-        // Строим интерфейс
         var list = $('<div class="menu-edit-list"></div>');
         var hidden = getHiddenButtons();
-        var colors = getColors();
         var itemOrder = getItemOrder();
 
         var currentMode = getViewMode();
@@ -1080,7 +1072,6 @@
 
             setTimeout(function() {
                 if (currentContainer) {
-                    currentContainer.find('button--edit-order', 'button--color', 'button--play').remove();
                     currentContainer.data('buttons-processed', false);
 
                     var targetContainer = currentContainer.find('.full-start-new__buttons');
@@ -1108,7 +1099,6 @@
                     });
 
                     reorderButtons(currentContainer);
-                    refreshController();
                 }
             }, 100);
         });
@@ -1125,7 +1115,6 @@
             onBack: function() {
                 Lampa.Modal.close();
                 applyChanges();
-                Lampa.Controller.toggle('full_start');
             }
         });
     }
@@ -1137,15 +1126,15 @@
 
         var categories = categorizeButtons(currentContainer);
         var allButtons = []
-                .concat(categories.online)
-                .concat(categories.torrent)
-                .concat(categories.trailer)
-                .concat(categories.rating)
-                .concat(categories.favorite)
-                .concat(categories.subscribe)
-                .concat(categories.book)
-                .concat(categories.reaction)
-                .concat(categories.other);
+            .concat(categories.online)
+            .concat(categories.torrent)
+            .concat(categories.trailer)
+            .concat(categories.rating)
+            .concat(categories.favorite)
+            .concat(categories.subscribe)
+            .concat(categories.book)
+            .concat(categories.reaction)
+            .concat(categories.other);
 
         allButtons = sortByCustomOrder(allButtons);
         allButtons = mergeOriginalButtons(allButtons);
@@ -1207,7 +1196,7 @@
                 }
             });
 
-            if (updatedButtons.length !== color.buttons.length || 
+            if (updatedButtons.length !== color.buttons.length ||
                 updatedButtons.some(function(id, i) { return id !== color.buttons[i]; })) {
                 color.buttons = updatedButtons;
                 colorsUpdated = true;
@@ -1234,15 +1223,10 @@
         var targetContainer = currentContainer.find('.full-start-new__buttons');
         if (!targetContainer.length) return;
 
-        targetContainer.find('.full-start__button').not('.button--edit-order').detach();
+        targetContainer.children('.full-start__button').not('.button--continue-watch, .button--edit-order, .button--color, .button--play').detach();
 
         var itemOrder = getItemOrder();
         var visibleButtons = [];
-        var colors = getColors();
-        var buttonsInColors = [];
-        colors.forEach(function(color) {
-            buttonsInColors = buttonsInColors.concat(color.buttons);
-        });
 
         applyRenamedButtons(allButtons);
         applyButtonDisplayModes(allButtons);
@@ -1370,12 +1354,6 @@
                 setupIconObserver();
             }, 100);
         }
-
-        setTimeout(function() {
-            if (currentContainer) {
-                setupButtonNavigation(currentContainer);
-            }
-        }, 100);
     }
 
     // ========== ЦВЕТА ==========
@@ -1395,7 +1373,7 @@
         }
 
         var hasName = color.name && color.name.trim();
-        var btn = $('<div class="full-start__button selector button--color' + (!hasName ? ' color--no-name' : '') + 
+        var btn = $('<div class="full-start__button selector button--color' + (!hasName ? ' color--no-name' : '') +
                     '" data-color-id="' + color.id + '">' +
             icon +
             (hasName ? '<span>' + color.name + '</span>' : '') +
@@ -1443,9 +1421,6 @@
             items: items,
             onSelect: function(item) {
                 item.button.trigger('hover:enter');
-            },
-            onBack: function() {
-                Lampa.Controller.toggle('full_start');
             }
         });
     }
@@ -1603,8 +1578,14 @@
         var targetContainer = container.find('.full-start-new__buttons');
         if (!targetContainer.length) return false;
 
+        // не трогаем историю
+        try {
+            var enabled = Lampa.Controller.enabled();
+            var name = enabled && enabled.name;
+            if (name === 'history' || name === 'history_row') return false;
+        } catch (e) {}
+
         currentContainer = container;
-        container.find('button--edit-order', 'button--color', 'button--play').remove();
 
         setTimeout(function() {
             var categories = categorizeButtons(container);
@@ -1646,7 +1627,7 @@
             applyHiddenButtons(filteredButtons);
             applyButtonDisplayModes(filteredButtons);
 
-            targetContainer.children().detach();
+            targetContainer.children('.full-start__button').not('.button--continue-watch, .button--edit-order, .button--color, .button--play').detach();
 
             var visibleButtons = [];
             var itemOrder = getItemOrder();
@@ -1771,10 +1752,6 @@
                     setupIconObserver();
                 }, 100);
             }
-
-            setTimeout(function() {
-                setupButtonNavigation(container);
-            }, 100);
         }, 150);
 
         return true;
@@ -1788,7 +1765,7 @@
             '.btns-plugin-open .modal .modal__content { max-width: 27.5em !important; width: 27.5em !important; top: 5% !important; margin-left: auto !important; margin-right: auto !important; left: 50% !important; transform: translateX(-50%) !important; position: relative !important; }' +
             '.btns-plugin-open .modal .modal__body { max-height: 78vh !important; overflow-y: auto !important; }' +
             '@media screen and (max-width: 520px) { .btns-plugin-open .modal .modal__content { width: 96vw !important; max-width: 96vw !important; left: 2vw !important; transform: none !important; margin-left: 0 !important; margin-right: 0 !important; } }' +
-            '.full-start-new__buttons .full-start__button { opacity: 0; }' +
+            '.full-start-new__buttons .full-start__button { opacity: 1; }' +
             '.full-start__button.hidden { display: none !important; }' +
             '.button--color { cursor: pointer; }' +
             '.full-start-new__buttons { ' +
@@ -1822,7 +1799,7 @@
             '}' +
             '.full-start-new__buttons .full-start__button.button-mode-3 span {' +
                 'display: inline !important;' +
-            '}' +         
+            '}' +
             '.colored-logos-switch, .viewmode-switch { background: rgba(100,100,255,0.3); margin: 0 0 1em 0; border-radius: 0.3em; }' +
             '.colored-logos-switch.focus, .viewmode-switch.focus { border: 3px solid rgba(255,255,255,0.8); }' +
             '.menu-edit-list__delete, .menu-edit-list__rename, .menu-edit-list__edit-content { width: 2.4em; height: 2.4em; display: flex; align-items: center; justify-content: center; cursor: pointer; }' +
@@ -1860,7 +1837,6 @@
         '</style>');
         $('body').append(style);
 
-        // Слушаем событие "full" для перехвата рендеринга карточки
         Lampa.Listener.follow('full', function(e) {
             if (e.type !== 'complite') return;
 
@@ -1879,7 +1855,6 @@
                                 setTimeout(function() {
                                     targetContainer.removeClass('buttons-loading');
                                 }, 200);
-                                refreshController();
                             }
                         }
                     }
@@ -1890,16 +1865,13 @@
                 }
             }, 400);
 
-            // Навешиваем обработчик долгого нажатия для всех кнопок (как в оригинале)
             setTimeout(function() {
                 try {
                     var buttons = container.find('.full-start__button');
                     buttons.off("hover:long").on("hover:long", function() {
                         openEditor(container);
                     });
-                } catch (e) {
-                    // Игнорируем ошибки
-                }
+                } catch (e) {}
             }, 100);
         });
     }
