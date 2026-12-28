@@ -3,13 +3,12 @@
 
     // Защита от двойной загрузки + проверка окружения
     if (window.cardButtonsEditorFixed) return;
-    if (typeof Lampa === 'undefined' || typeof $ === 'undefined') {
-        console.warn('Card Buttons Editor: Lampa не найдена — плагин не запущен.');
-        return;
-    }
     window.cardButtonsEditorFixed = true;
+    if (typeof Lampa === 'undefined' || typeof $ === 'undefined') {
+        console.warn('[BtnsEditor] Lampa пока не найдена — подождём её (init отложен).');
+    }
 
-    var VERSION = '2.1.0';
+    var VERSION = '2.1.1';
 
     var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play', 'button--continue-watch', 'continue--online', 'continue--torrent'];
 
@@ -144,6 +143,8 @@
      *    обновляет свою переменную last, чтобы следующий toggle()
      *    не вернул фокус на мёртвый элемент.
      */
+    var LONG_PRESS_ACTIVE = false;   // идëт долгое нажатие — не трогаем фокус и контроллер
+
     function setFocusSafe($el) {
         if (!$el || !$el.length) return false;
         var el = $el[0];
@@ -154,10 +155,13 @@
             if (olds[i] !== el) olds[i].classList.remove('focus');
         }
 
+        // ВАЖНО: Navigator/Lampa работают с jQuery-объектами.
+        // Если передать сюда сырой DOM-узел, Navigator active-элемент «портится»
+        // и hover:long после этого просто не доходит до обработчиков.
         var nav = window.Navigator || (window.Lampa && window.Lampa.Navigator);
         var ok = false;
         if (nav && typeof nav.focus === 'function') {
-            try { nav.focus(el); ok = true; } catch (e) { ok = false; }
+            try { nav.focus($el); ok = true; } catch (e) { ok = false; }
         }
         if (!ok) el.classList.add('focus');
 
@@ -195,7 +199,21 @@
     }
 
     /* Перезапуск контроллера карточки, только если он сейчас активен. */
+    var LAST_CONTROLLER_TOGGLE = 0;
+    function toggleAllowed(minGap) {
+        var now = Date.now();
+        // ФИКС: каждый Controller.toggle('full_start') заново делает collectionSet +
+        // collectionFocus и ОБРЫВАЕТ таймер долгого нажатия Lampa.
+        // Если дёргать часто — hover:long перестает доходить до обработчиков,
+        // и модалка редактора «не открывается по зажатию».
+        if (LONG_PRESS_ACTIVE || overlayOpen()) return false;
+        if (now - LAST_CONTROLLER_TOGGLE < (minGap || 2500)) return false;
+        LAST_CONTROLLER_TOGGLE = now;
+        return true;
+    }
+
     function restoreCardController() {
+        if (!toggleAllowed(2500)) return false;
         try {
             var enabled = Lampa.Controller.enabled ? Lampa.Controller.enabled() : null;
             var cur = enabled && enabled.name ? enabled.name : '';
@@ -208,6 +226,7 @@
 
     /* Последний шанс: перезапустить ТЕКУЩИЙ контроллер (для постеров в истории и т.п.) */
     function resyncCurrentController() {
+        if (!toggleAllowed(5000)) return false;
         try {
             var enabled = Lampa.Controller.enabled ? Lampa.Controller.enabled() : null;
             if (!enabled || !enabled.name) return false;
@@ -216,10 +235,25 @@
         return false;
     }
 
-    /* Есть ли поверх интерфейса модалка/клавиатура/плеер — тогда не мешаем фокусу. */
+    /* Есть ли поверх интерфейса модалка/клавиатура/плеер — тогда не мешаем фокусу.
+       ВАЖНО: элементы вроде .modal / .loading могут постоянно сидеть в DOM скрытыми,
+       поэтому проверяем реальную видимость, а не наличие в разметке. */
+    function visibleOverlay(sel) {
+        var els = document.querySelectorAll(sel);
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            var st = window.getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden') continue;
+            if (parseFloat(st.opacity) < 0.05) continue;
+            var r = el.getBoundingClientRect();
+            if (r.width > 2 && r.height > 2) return true;
+        }
+        return false;
+    }
+
     function overlayOpen() {
         if (document.body.classList.contains('btns-plugin-open')) return true;
-        return !!document.querySelector('.modal, .selectbox, .keyboard-box, .keyboard, .player, .video-player, .player__video, .loading');
+        return visibleOverlay('.modal, .selectbox, .keyboard-box, .keyboard, .player, .video-player, .player__video, .loading');
     }
 
     /* Ближайший живой .selector вокруг мёртвого (обход вверх по дереву). */
@@ -250,6 +284,7 @@
 
         window.__btnsFocusWatchdog = setInterval(function () {
             try {
+                if (LONG_PRESS_ACTIVE) return;            // идёт зажатиe — не мешаем
                 if (overlayOpen()) { streak = 0; return; }
 
                 var focused = document.querySelector('.selector.focus');
@@ -320,6 +355,11 @@
             forceVisible($row);
             removeFocusFromHidden($row);
         });
+
+        // ФИКС: навешиваем долгое нажатие ПРЯМО на каждую кнопку (включая чужие,
+        // добавленные после нас) и возвращаем кнопку «Порядок»
+        bindLongDirect(container);
+        appendOrderButton(container);
 
         if (observer) {
             setTimeout(function () { observer.__silent = false; }, 50);
@@ -959,6 +999,30 @@
         });
 
         list.append(logosBtn);
+
+        // НОВОЕ v2.1.1: переключатель видимой кнопки «Порядок» — страховка для ТВ,
+        // где долгое нажатие может не работать в принципе
+        var showOrder = getShowOrderButton();
+        var orderBtn = $('<div class="selector order-btn-switch">' +
+            '<div style="text-align: center; padding: 1em;">Кнопка «Порядок»: ' + (showOrder ? 'Да' : 'Нет') + '</div>' +
+            '</div>');
+
+        orderBtn.on('hover:enter', function () {
+            showOrder = !showOrder;
+            setShowOrderButton(showOrder);
+            $(this).find('div').text('Кнопка «Порядок»: ' + (showOrder ? 'Да' : 'Нет'));
+
+            if (currentContainer) {
+                var row = currentContainer.find('.full-start-new__buttons');
+                if (showOrder) {
+                    appendOrderButton(currentContainer);
+                } else {
+                    row.find('.button--edit-order').remove();
+                }
+            }
+        });
+
+        list.append(orderBtn);
         var header = $('<div class="menu-edit-list__header">' +
             '<div class="menu-edit-list__header-spacer"></div>' +
             '<div class="menu-edit-list__header-move">Сдвиг</div>' +
@@ -1307,6 +1371,8 @@
             Lampa.Storage.set('buttons_colored_logos', false);
             Lampa.Storage.set('button_display_modes', {});
             Lampa.Modal.close();
+            $('body').removeClass('btns-plugin-open');
+            EDITOR_BUSY = false;
             Lampa.Noty.show('Настройки сброшены');
 
             setTimeout(function () {
@@ -1353,7 +1419,13 @@
             scroll_to_center: true,
             onBack: function () {
                 Lampa.Modal.close();
+                $('body').removeClass('btns-plugin-open');
+                EDITOR_BUSY = false;
                 applyChanges();
+                // после пересборки строки — заново вешаем прямые обработчики
+                setTimeout(function () {
+                    if (currentContainer) bindLongDirect(currentContainer);
+                }, 500);
             }
         });
     }
@@ -2003,7 +2075,12 @@
         forceVisible(container);
         removeFocusFromHidden(container);
 
-        restoreCardController();
+        // ФИКС: перезапускаем контроллер ТОЛЬКО если фокус реально потерян —
+        // иначе частые toggle() обрывают долгое нажатие (модалка не открывается)
+        var $nowFocus = rowsOf(container).find('.full-start__button.focus');
+        var focusAlive = $nowFocus.length && !$nowFocus.hasClass('hidden') &&
+                         $nowFocus[0].getBoundingClientRect().width > 1;
+        if (!focusAlive) restoreCardController();
 
         setTimeout(function () {
             var rowNow = container.find('.full-start-new__buttons');
@@ -2044,6 +2121,166 @@
                 }
             } catch (e) {}
         }, 50);
+    }
+
+    // ========== ФИКС v2.1.1: ОТКРЫТИЕ РЕДАКТОРА ПО ЗАЖАТИЮ ==========
+    var EDITOR_BUSY = false;
+    var DEBUG = false;
+
+    function dlog() {
+        if (DEBUG) { try { console.log.apply(console, arguments); } catch (e) {} }
+    }
+
+    function getShowOrderButton() {
+        return Lampa.Storage.get('buttons_show_order_btn', true) !== false;
+    }
+    function setShowOrderButton(v) {
+        Lampa.Storage.set('buttons_show_order_btn', !!v);
+    }
+
+    // Контейнер карточки: пробуем несколько вариантов на случай разных сборок
+    function cardContainerFrom(el) {
+        var $el = $(el);
+        var candidates = [
+            $el.closest('.full-start__body').first(),
+            $el.closest('.full-start-new').first(),
+            $el.closest('.full-start').first(),
+            $el.closest('.full-start-card').first(),
+            $el.closest('.activity').first(),
+            rowsOf(null).first().parent()
+        ];
+        for (var i = 0; i < candidates.length; i++) {
+            var c = candidates[i];
+            if (c && c.length && c.find('.full-start-new__buttons').length) return c;
+        }
+        var row = rowsOf(null).first();
+        return row.length ? row.parent() : null;
+    }
+
+    function tryOpenEditor(el, reason) {
+        dlog('[BtnsEditor] открытие через', reason, el);
+        if (EDITOR_BUSY) { dlog('[BtnsEditor] уже открывается/открыт — пропуск'); return; }
+
+        var container = (lastCardContainer && lastCardContainer.length && document.contains(lastCardContainer[0]))
+            ? lastCardContainer
+            : cardContainerFrom(el);
+
+        if (!container || !container.length) {
+            console.warn('[BtnsEditor] не найден контейнер карточки');
+            try { Lampa.Noty.show('Не нашёл карточку для редактора'); } catch (e) {}
+            return;
+        }
+
+        if (!container.find('.full-start-new__buttons').length) {
+            try { Lampa.Noty.show('В карточке нет кнопок'); } catch (e) {}
+            return;
+        }
+
+        EDITOR_BUSY = true;
+        setTimeout(function () { EDITOR_BUSY = false; }, 700);
+
+        try {
+            openEditor(container);
+        } catch (err) {
+            console.error('[BtnsEditor] openEditor error:', err);
+            try { Lampa.Noty.show('Ошибка редактора: ' + (err && err.message ? err.message : err)); } catch (e) {}
+        }
+    }
+
+    /* Способ 1 — ПРЯМОЙ binding на каждой кнопке. Именно так работало в оригинале,
+       и именно он срабатывает, если Lampa вызывает hover:long без всплытия. */
+    function bindLongDirect(container) {
+        var scope = (container && container.length) ? container : $(document);
+        scope.find('.full-start__button').addBack('.full-start__button').each(function () {
+            var $b = $(this);
+            if ($b.data('btns-long-ok')) return;
+            $b.data('btns-long-ok', true);
+            $b.on('hover:long', function () { tryOpenEditor(this, 'hover:long direct'); });
+        });
+    }
+
+    /* Способ 2 — делегирование (ловит кнопки, добавленные после нас) */
+    function bindLongDelegated(container) {
+        if (!container || !container.length) return;
+        try {
+            container.off('hover:long', '.full-start__button')
+                     .on('hover:long', '.full-start__button', function () {
+                         tryOpenEditor(this, 'hover:long delegated');
+                     });
+        } catch (e) {}
+        // и на document — на случай, если событие всплывает выше контейнера
+        try {
+            $(document).off('hover:long', '.full-start__button')
+                       .on('hover:long', '.full-start__button', function () {
+                           tryOpenEditor(this, 'hover:long document');
+                       });
+        } catch (e) {}
+    }
+
+    /* Способ 3 — собственное долгое нажатие мышью/пальцем/тачпадом.
+       Не зависит от модуля hover Lampa вообще. */
+    function bindNativeLongPress(container) {
+        if (!container || !container.length) return;
+        var timer = null, node = null;
+
+        function cancel() {
+            clearTimeout(timer);
+            timer = null;
+            node = null;
+            LONG_PRESS_ACTIVE = false;
+        }
+
+        // Только один тип событий: иначе pointerdown + touchstart заводят два таймера
+        // и обычный тап случайно открывает редактор.
+        var hasPointer = !!(window.PointerEvent || ('onpointerdown' in window));
+        var downEv = hasPointer ? 'pointerdown' : 'touchstart mousedown';
+        var upEv = hasPointer ? 'pointerup pointerleave pointercancel' : 'touchend touchcancel mouseup mouseleave';
+
+        container.on(downEv, '.full-start__button', function () {
+            var self = this;
+            clearTimeout(timer);
+            node = self;
+            LONG_PRESS_ACTIVE = true;
+            timer = setTimeout(function () {
+                if (node === self) {
+                    tryOpenEditor(self, 'native longpress');
+                    try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
+                }
+                LONG_PRESS_ACTIVE = false;
+            }, 600);
+        });
+
+        container.on(upEv, '.full-start__button', cancel);
+    }
+
+    /* Способ 4 — видимая кнопка «Порядок» в строке. Гарантированный вход в редактор,
+       даже если на конкретном ТВ долгое нажатие не работает в принципе. */
+    function createOrderButton() {
+        var btn = $('<div class="full-start__button selector button--edit-order" data-stable-id="button_edit_order">' +
+            '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+                '<line x1="4" y1="7" x2="20" y2="7"></line>' +
+                '<line x1="4" y1="12" x2="15" y2="12"></line>' +
+                '<line x1="4" y1="17" x2="10" y2="17"></line>' +
+                '<circle cx="18" cy="17" r="2.4"></circle>' +
+            '</svg>' +
+            '<span>Порядок</span>' +
+        '</div>');
+
+        btn.on('hover:enter', function () { tryOpenEditor(this, 'button Порядок'); });
+        btn.on('hover:long', function () { tryOpenEditor(this, 'button Порядок long'); });
+        return btn;
+    }
+
+    function appendOrderButton(container) {
+        if (!getShowOrderButton()) return;
+        var rows = rowsOf(container);
+        if (!rows.length) return;
+
+        rows.each(function () {
+            var $row = $(this);
+            if ($row.find('.button--edit-order').length) return;
+            $row.append(createOrderButton());
+        });
     }
 
     // ========== ИНИЦИАЛИЗАЦИЯ ==========
@@ -2093,8 +2330,10 @@
             '.full-start-new__buttons .full-start__button.button-mode-3 span {' +
                 'display: inline !important;' +
             '}' +
-            '.colored-logos-switch, .viewmode-switch { background: rgba(100,100,255,0.3); margin: 0 0 1em 0; border-radius: 0.3em; }' +
-            '.colored-logos-switch.focus, .viewmode-switch.focus { border: 3px solid rgba(255,255,255,0.8); }' +
+            '.colored-logos-switch, .viewmode-switch, .order-btn-switch { background: rgba(100,100,255,0.3); margin: 0 0 1em 0; border-radius: 0.3em; }' +
+            '.colored-logos-switch.focus, .viewmode-switch.focus, .order-btn-switch.focus { border: 3px solid rgba(255,255,255,0.8); }' +
+            '.button--edit-order { cursor: pointer; }' +
+            '.menu-edit-list .viewmode-switch + .colored-logos-switch { margin-top: 0; }' +
             '.menu-edit-list__delete, .menu-edit-list__rename, .menu-edit-list__edit-content { width: 2.4em; height: 2.4em; display: flex; align-items: center; justify-content: center; cursor: pointer; }' +
             '.menu-edit-list__delete svg, .menu-edit-list__rename svg, .menu-edit-list__edit-content svg { width: 1.2em !important; height: 1.2em !important; }' +
             '.menu-edit-list__delete.focus, .menu-edit-list__rename.focus, .menu-edit-list__edit-content.focus { border: 2px solid rgba(255,255,255,0.8); border-radius: 0.3em; }' +
@@ -2151,16 +2390,23 @@
                 }
             }, 400);
 
-            // ФИКС: делегирование — hover:long работает и на кнопках, добавленных
-            // позже (Modss / Lampac / Showy и любые другие онлайн-плагины)
+            // ФИКС v2.1.1: поднятие редактора по зажатию — тремя способами сразу.
+            // Делегирование ОДНО не работает в тех сборках Lampa, где hover:long
+            // вызывается через triggerHandler (без всплытия) — нужен и прямой binding.
             setTimeout(function () {
                 try {
-                    container.off('hover:long', '.full-start__button')
-                             .on('hover:long', '.full-start__button', function () {
-                                 openEditor(container);
-                             });
-                } catch (e) {}
+                    bindLongDirect(container);
+                    bindLongDelegated(container);
+                    bindNativeLongPress(container);
+                } catch (e) {
+                    console.error('[BtnsEditor] bind hover:long failed', e);
+                }
             }, 100);
+
+            // вторая попытка — после пересборки строки редактором
+            setTimeout(function () {
+                try { bindLongDirect(container); } catch (e) {}
+            }, 900);
         });
 
         // ФИКС: при возврате из онлайн-плагина / плеера / между activity
@@ -2200,8 +2446,8 @@
             var row = $('.full-start-new__buttons').first();
             if (row.length) activeCard = row.parent();
         }
-        if (activeCard.length) {
-            openEditor(activeCard);
+        if (activeCard && activeCard.length) {
+            tryOpenEditor(activeCard[0], 'window.openButtonEditor');
         } else {
             Lampa.Noty.show('Откройте карточку контента');
         }
@@ -2210,16 +2456,80 @@
     window.cardButtonsEditor = {
         open: window.openButtonEditor,
         version: VERSION,
+
         // Ручной вызов «починить фокус» — можно повесить на любую кнопку/жест
         repairFocus: function () {
             normalizeButtonsRow(null);
             forceVisible(null);
             removeFocusFromHidden(null);
             setupButtonNavigation(currentContainer || $('.full-start-new__buttons').first().parent(), null);
-        }
+        },
+
+        // Заново навесить долгое нажатие (если кнопки пересобрал другой плагин)
+        rebind: function () {
+            bindLongDirect(lastCardContainer);
+            bindLongDelegated(lastCardContainer);
+            bindNativeLongPress(lastCardContainer);
+            appendOrderButton(lastCardContainer);
+            return 'обработчики перенавешены';
+        },
+
+        // Диагностика: что видит плагин
+        info: function () {
+            var rows = rowsOf(null);
+            return {
+                version: VERSION,
+                rows_found: rows.length,
+                buttons_in_row: rows.find('.full-start__button').length,
+                managed: rows.find('.full-start__button').filter(function () {
+                    return isManagedButton($(this));
+                }).length,
+                foreign: rows.find('.full-start__button').filter(function () {
+                    return !isManagedButton($(this));
+                }).map(function () { return (this.className || '').replace(/full-start__button\s*/g, ''); }),
+                long_bound: rows.find('.full-start__button').filter(function () {
+                    return !!$(this).data('btns-long-ok');
+                }).length,
+                order_btn: rows.find('.button--edit-order').length,
+                watchdog: !!window.__btnsFocusWatchdog,
+                editor_busy: EDITOR_BUSY
+            };
+        },
+
+        set debug(on) { DEBUG = !!on; console.log('[BtnsEditor] debug =', DEBUG); },
+        get debug() { return DEBUG; }
     };
 
-    init();
+    // Если карточка уже открыта до готовности Lampa — подхватим её
+    setTimeout(function () {
+        try {
+            if (!document.querySelector('.full-start-new__buttons')) return;
+            bindLongDelegated($(document.body));
+            bindNativeLongPress($(document.body));
+            bindLongDirect(null);
+            appendOrderButton(null);
+        } catch (e) {}
+    }, 3000);
+
+    // ФИКС v2.2.0: не выходим навсегда, если Lampa ещё не готова на момент загрузки скрипта
+    function bootWhenReady(cb) {
+        if (typeof Lampa !== 'undefined' && typeof $ !== 'undefined') { cb(); return; }
+
+        var tries = 0;
+        var t = setInterval(function () {
+            tries++;
+            if (typeof Lampa !== 'undefined' && typeof $ !== 'undefined') {
+                clearInterval(t);
+                console.log('[BtnsEditor] Lampa подоспела — запускаю плагин');
+                cb();
+            } else if (tries > 60) {
+                clearInterval(t);
+                console.warn('[BtnsEditor] Lampa не найдена за 30с — плагин не запущен.');
+            }
+        }, 500);
+    }
+
+    bootWhenReady(init);
 
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {};
