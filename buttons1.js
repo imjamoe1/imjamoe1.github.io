@@ -8,8 +8,6 @@
         console.warn('[BtnsEditor] Lampa пока не найдена — подождём её (init отложен).');
     }
 
-    var VERSION = '2.1.1';
-
     var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play', 'button--continue-watch', 'continue--online', 'continue--torrent'];
 
     var DEFAULT_GROUPS = [
@@ -357,9 +355,9 @@
         });
 
         // ФИКС: навешиваем долгое нажатие ПРЯМО на каждую кнопку (включая чужие,
-        // добавленные после нас) и возвращаем кнопку «Порядок»
+        // добавленные после нас). Кнопка «Порядок» больше не вставляется — зажатия хватает.
         bindLongDirect(container);
-        appendOrderButton(container);
+        removeOrderButtons(container);
 
         if (observer) {
             setTimeout(function () { observer.__silent = false; }, 50);
@@ -1000,29 +998,20 @@
 
         list.append(logosBtn);
 
-        // НОВОЕ v2.1.1: переключатель видимой кнопки «Порядок» — страховка для ТВ,
-        // где долгое нажатие может не работать в принципе
-        var showOrder = getShowOrderButton();
-        var orderBtn = $('<div class="selector order-btn-switch">' +
-            '<div style="text-align: center; padding: 1em;">Кнопка «Порядок»: ' + (showOrder ? 'Да' : 'Нет') + '</div>' +
+        // НОВОЕ v2.2.0: переключатель «Фокус на первой кнопке» (при открытии карточки)
+        var focusFirstOnOpen = getFocusFirstOnOpen();
+        var focusSwitch = $('<div class="selector focus-first-switch">' +
+            '<div style="text-align: center; padding: 1em;">Фокус на первой кнопке: ' + (focusFirstOnOpen ? 'Да' : 'Нет') + '</div>' +
             '</div>');
 
-        orderBtn.on('hover:enter', function () {
-            showOrder = !showOrder;
-            setShowOrderButton(showOrder);
-            $(this).find('div').text('Кнопка «Порядок»: ' + (showOrder ? 'Да' : 'Нет'));
-
-            if (currentContainer) {
-                var row = currentContainer.find('.full-start-new__buttons');
-                if (showOrder) {
-                    appendOrderButton(currentContainer);
-                } else {
-                    row.find('.button--edit-order').remove();
-                }
-            }
+        focusSwitch.on('hover:enter', function () {
+            focusFirstOnOpen = !focusFirstOnOpen;
+            setFocusFirstOnOpen(focusFirstOnOpen);
+            $(this).find('div').text('Фокус на первой кнопке: ' + (focusFirstOnOpen ? 'Да' : 'Нет'));
+            Lampa.Noty.show(focusFirstOnOpen ? 'При открытии карточки — первая кнопка' : 'При открытии карточки — прежний фокус');
         });
 
-        list.append(orderBtn);
+        list.append(focusSwitch);
         var header = $('<div class="menu-edit-list__header">' +
             '<div class="menu-edit-list__header-spacer"></div>' +
             '<div class="menu-edit-list__header-move">Сдвиг</div>' +
@@ -1888,6 +1877,10 @@
         currentContainer = container;
         lastCardContainer = container;
 
+        // НОВОЕ (v2.2.0): это свежее открытие карточки (постер фильма/сериала)?
+        var isNewCard = !container.data('btns-opened');
+        container.data('btns-opened', true);
+
         // ФИКС: помним, где стоял фокус до пересборки
         var preferredFocusId = null;
         var $curFocus = targetContainer.find('.full-start__button.focus').first();
@@ -2059,18 +2052,32 @@
 
             // ФИКС: строка пересобрана — нормализуем её (в т.ч. кнопки чужих плагинов),
             // проявляем невидимые и возвращаем фокус на видимую кнопку.
+            // НОВОЕ (v2.2.0): только что открыли карточку → фокус на первую кнопку строки
+            var forceFirstNow = isNewCard && getFocusFirstOnOpen();
+
             setTimeout(function () {
                 moveForeignToEnd(container);
                 normalizeButtonsRow(container);
+                removeOrderButtons(container);
                 setupButtonsObserver(container);
-                setupButtonNavigation(container, preferredFocusId);
+                setupButtonNavigation(container, forceFirstNow ? null : preferredFocusId, forceFirstNow);
+
+                // вторая попытка: онлайн-плагины могут докинуть кнопки после нас
+                if (forceFirstNow) {
+                    setTimeout(function () {
+                        var $f = rowsOf(container).find('.full-start__button.focus');
+                        var alive = $f.length && !$f.hasClass('hidden') && $f[0].getBoundingClientRect().width > 1;
+                        var isOurs = alive && $f.closest('.full-start-new__buttons').length > 0;
+                        if (!isOurs) focusFirstButton(container);
+                    }, 1100);
+                }
             }, 100);
         }, 150);
         return true;
     }
 
     // ========== НАВИГАЦИЯ И ОБНОВЛЕНИЕ ==========
-    function setupButtonNavigation(container, preferredFocusId) {
+    function setupButtonNavigation(container, preferredFocusId, forceFirst) {
         var $row = container.find('.full-start-new__buttons');
         forceVisible(container);
         removeFocusFromHidden(container);
@@ -2081,6 +2088,15 @@
         var focusAlive = $nowFocus.length && !$nowFocus.hasClass('hidden') &&
                          $nowFocus[0].getBoundingClientRect().width > 1;
         if (!focusAlive) restoreCardController();
+
+        // НОВОЕ (v2.2.0): при открытии карточки фокус ставим на ПЕРВУЮ кнопку строки
+        if (forceFirst) {
+            setTimeout(function () {
+                if (focusFirstButton(container)) return;
+                setupButtonNavigation(container, null, false);
+            }, 60);
+            return;
+        }
 
         setTimeout(function () {
             var rowNow = container.find('.full-start-new__buttons');
@@ -2096,9 +2112,7 @@
                 }).first();
             }
             if (!$target || !$target.length) {
-                $target = rowNow.find('.full-start__button').not('.hidden').filter(function () {
-                    return this.getBoundingClientRect().width > 1;
-                }).first();
+                $target = firstVisibleButton(container);
             }
             if ($target && $target.length) setFocusSafe($target);
         }, 120);
@@ -2132,10 +2146,63 @@
     }
 
     function getShowOrderButton() {
-        return Lampa.Storage.get('buttons_show_order_btn', true) !== false;
+        // v2.2.0: кнопка «Порядок» отключена по умолчанию — долгого зажатия хватает
+        return Lampa.Storage.get('buttons_show_order_btn', false) === true;
     }
     function setShowOrderButton(v) {
         Lampa.Storage.set('buttons_show_order_btn', !!v);
+    }
+
+    // НОВОЕ (v2.2.0): при открытии карточки фокус — на первую кнопку строки
+    function getFocusFirstOnOpen() {
+        return Lampa.Storage.get('buttons_focus_first_on_open', true) !== false;
+    }
+    function setFocusFirstOnOpen(v) {
+        Lampa.Storage.set('buttons_focus_first_on_open', !!v);
+    }
+
+    // Первая реальная (видимая, неслужебная) кнопка строки
+    function firstVisibleButton(container) {
+        var rows = rowsOf(container);
+        var $found = $();
+        if (!rows.length) return $found;
+
+        rows.each(function () {
+            var $c = $(this).children('.full-start__button').filter(function () {
+                var $b = $(this);
+                if ($b.hasClass('hidden')) return false;
+                if ($b.hasClass('button--edit-order')) return false;
+                if ($b.hasClass('button--play')) return false;
+                var st = window.getComputedStyle(this);
+                if (parseFloat(st.opacity) < 0.15) return false;
+                return this.getBoundingClientRect().width > 1;
+            }).first();
+
+            if ($c.length) { $found = $c; return false; }
+        });
+
+        return $found;
+    }
+
+    function focusFirstButton(container) {
+        var $b = firstVisibleButton(container);
+        if (!$b.length) return false;
+        setFocusSafe($b);
+        return true;
+    }
+
+    /* Кнопка «Порядок» убрана (зажатию хватает). подчищаем её остатки от прошлых версий. */
+    function removeOrderButtons(container) {
+        var rows = rowsOf(container);
+        if (!rows.length) return;
+        rows.find('.button--edit-order').each(function () {
+            var $el = $(this);
+            if ($el.attr('data-btns-order') === '1' ||
+                $el.attr('data-stable-id') === 'button_edit_order' ||
+                $el.data('btns-long-ok')) {
+                $el.remove();
+            }
+        });
     }
 
     // Контейнер карточки: пробуем несколько вариантов на случай разных сборок
@@ -2256,7 +2323,7 @@
     /* Способ 4 — видимая кнопка «Порядок» в строке. Гарантированный вход в редактор,
        даже если на конкретном ТВ долгое нажатие не работает в принципе. */
     function createOrderButton() {
-        var btn = $('<div class="full-start__button selector button--edit-order" data-stable-id="button_edit_order">' +
+        var btn = $('<div class="full-start__button selector button--edit-order" data-btns-order="1" data-stable-id="button_edit_order">' +
             '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
                 '<line x1="4" y1="7" x2="20" y2="7"></line>' +
                 '<line x1="4" y1="12" x2="15" y2="12"></line>' +
@@ -2330,8 +2397,8 @@
             '.full-start-new__buttons .full-start__button.button-mode-3 span {' +
                 'display: inline !important;' +
             '}' +
-            '.colored-logos-switch, .viewmode-switch, .order-btn-switch { background: rgba(100,100,255,0.3); margin: 0 0 1em 0; border-radius: 0.3em; }' +
-            '.colored-logos-switch.focus, .viewmode-switch.focus, .order-btn-switch.focus { border: 3px solid rgba(255,255,255,0.8); }' +
+            '.colored-logos-switch, .viewmode-switch, .focus-first-switch { background: rgba(100,100,255,0.3); margin: 0 0 1em 0; border-radius: 0.3em; }' +
+            '.colored-logos-switch.focus, .viewmode-switch.focus, .focus-first-switch.focus { border: 3px solid rgba(255,255,255,0.8); }' +
             '.button--edit-order { cursor: pointer; }' +
             '.menu-edit-list .viewmode-switch + .colored-logos-switch { margin-top: 0; }' +
             '.menu-edit-list__delete, .menu-edit-list__rename, .menu-edit-list__edit-content { width: 2.4em; height: 2.4em; display: flex; align-items: center; justify-content: center; cursor: pointer; }' +
@@ -2470,15 +2537,19 @@
             bindLongDirect(lastCardContainer);
             bindLongDelegated(lastCardContainer);
             bindNativeLongPress(lastCardContainer);
-            appendOrderButton(lastCardContainer);
+            removeOrderButtons(lastCardContainer);
             return 'обработчики перенавешены';
+        },
+
+        // Поставить фокус на первую кнопку текущей карточки вручную
+        focusFirst: function () {
+            return focusFirstButton(lastCardContainer) ? 'готово' : 'кнопки не найдены';
         },
 
         // Диагностика: что видит плагин
         info: function () {
             var rows = rowsOf(null);
             return {
-                version: VERSION,
                 rows_found: rows.length,
                 buttons_in_row: rows.find('.full-start__button').length,
                 managed: rows.find('.full-start__button').filter(function () {
@@ -2507,7 +2578,7 @@
             bindLongDelegated($(document.body));
             bindNativeLongPress($(document.body));
             bindLongDirect(null);
-            appendOrderButton(null);
+            removeOrderButtons(null);
         } catch (e) {}
     }, 3000);
 
