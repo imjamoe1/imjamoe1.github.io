@@ -1099,7 +1099,6 @@
                     });
 
                     reorderButtons(currentContainer);
-                    refreshController();
                 }
             }, 100);
         });
@@ -1116,7 +1115,7 @@
             onBack: function() {
                 Lampa.Modal.close();
                 applyChanges();
-                Lampa.Controller.toggle('full_start');
+                Lampa.Controller.toggle('content');
             }
         });
     }
@@ -1357,9 +1356,7 @@
             }, 100);
         }
 
-        if (currentContainer) {
-            setupButtonNavigation(currentContainer);
-        }
+        Lampa.Controller.toggle('content');
     }
 
     // ========== ЦВЕТА ==========
@@ -1429,7 +1426,7 @@
                 item.button.trigger('hover:enter');
             },
             onBack: function() {
-                Lampa.Controller.toggle('full_start');
+                Lampa.Controller.toggle('content');
             }
         });
     }
@@ -1587,6 +1584,7 @@
         var targetContainer = container.find('.full-start-new__buttons');
         if (!targetContainer.length) return false;
 
+        // не трогаем историю
         try {
             var enabled = Lampa.Controller.enabled();
             var name = enabled && enabled.name;
@@ -1761,80 +1759,10 @@
                 }, 100);
             }
 
-            setupButtonNavigation(container);
+            Lampa.Controller.toggle('content');
         }, 150);
 
         return true;
-    }
-
-    // ========== НАВИГАЦИЯ И ОБНОВЛЕНИЕ ==========
-
-    function rebuildCollection(container) {
-        if (!Lampa.Controller || !Lampa.Controller.collection || typeof Lampa.Controller.collection.set !== 'function') return;
-        try {
-            var buttons = container.find('.full-start-new__buttons .full-start__button')
-                .not('.hidden, .button--edit-order, .button--continue-watch, .continue--online, .continue--torrent')
-                .toArray();
-            if (buttons.length) {
-                Lampa.Controller.collection.set('full_start', buttons);
-            }
-        } catch (e) {}
-    }
-
-    function focusFirstButton(container) {
-        try {
-            var first = container.find('.full-start-new__buttons .full-start__button')
-                .not('.hidden, .button--edit-order, .button--continue-watch, .continue--online, .continue--torrent')
-                .first();
-            if (!first.length) return;
-
-            container.find('.full-start__button.focus').removeClass('focus');
-            first.addClass('focus');
-
-            if (Lampa.Controller && Lampa.Controller.collection && typeof Lampa.Controller.collection.set === 'function') {
-                Lampa.Controller.collection.set('full_start', first);
-            }
-            if (Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
-                Lampa.Controller.toggle('full_start');
-            }
-        } catch (e) {}
-    }
-
-    function setupButtonNavigation(container) {
-        if (!Lampa.Controller || typeof Lampa.Controller.toggle !== 'function') return;
-        try {
-            var enabled = Lampa.Controller.enabled();
-            var name = enabled && enabled.name ? enabled.name : 'full_start';
-
-            if (name === 'history' || name === 'history_row') return;
-
-            rebuildCollection(container);
-            focusFirstButton(container);
-
-            if (name === 'content') {
-                Lampa.Controller.toggle('full_start');
-            } else {
-                Lampa.Controller.toggle(name);
-            }
-        } catch (e) {}
-    }
-
-    function refreshController() {
-        if (!Lampa.Controller || typeof Lampa.Controller.toggle !== 'function') return;
-
-        setTimeout(function() {
-            try {
-                var enabled = Lampa.Controller.enabled();
-                var name = enabled && enabled.name ? enabled.name : 'full_start';
-                if (name !== 'history' && name !== 'history_row') {
-                    Lampa.Controller.toggle(name === 'content' ? 'full_start' : name);
-                }
-
-                if (currentContainer) {
-                    setupButtonNavigation(currentContainer);
-                }
-            } catch(e) {}
-        }, 50);
     }
 
     // ========== ИНИЦИАЛИЗАЦИЯ ==========
@@ -1926,17 +1854,6 @@
                 targetContainer.addClass('buttons-loading');
             }
 
-            // Ранний фокус на первую кнопку — до того, как Lampa поставит свой
-            setTimeout(function() {
-                try {
-                    var enabled = Lampa.Controller.enabled();
-                    var name = enabled && enabled.name;
-                    if (name !== 'history' && name !== 'history_row') {
-                        focusFirstButton(container);
-                    }
-                } catch (err) {}
-            }, 0);
-
             setTimeout(function() {
                 try {
                     if (!container.data('buttons-processed')) {
@@ -1946,7 +1863,6 @@
                                 setTimeout(function() {
                                     targetContainer.removeClass('buttons-loading');
                                 }, 200);
-                                refreshController();
                             }
                         }
                     }
