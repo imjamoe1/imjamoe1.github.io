@@ -8,6 +8,8 @@
         console.warn('[BtnsEditor] Lampa пока не найдена — подождём её (init отложен).');
     }
 
+    var VERSION = '2.2.0';
+
     var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play', 'button--continue-watch', 'continue--online', 'continue--torrent'];
 
     var DEFAULT_GROUPS = [
@@ -2550,6 +2552,7 @@
         info: function () {
             var rows = rowsOf(null);
             return {
+                version: VERSION,
                 rows_found: rows.length,
                 buttons_in_row: rows.find('.full-start__button').length,
                 managed: rows.find('.full-start__button').filter(function () {
