@@ -1793,7 +1793,6 @@
                 Lampa.Controller.toggle('full_start');
             }
         } catch (e) {}
-      }
     }
 
     function refreshController() {
