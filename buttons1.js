@@ -8,8 +8,6 @@
         console.warn('[BtnsEditor] Lampa пока не найдена — подождём её (init отложен).');
     }
 
-    var VERSION = '2.2.0';
-
     var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play', 'button--continue-watch', 'continue--online', 'continue--torrent'];
 
     var DEFAULT_GROUPS = [
@@ -136,37 +134,64 @@
     }
 
     /*
-     * Ставит фокус «по-ламповски»:
-     *  - снимает .focus со всех остальных элементов;
-     *  - пробует Navigator.focus(el) (нативный механизм Lampa);
-     *  - триггерит hover:focus — именно по этому событию full/start.js
-     *    обновляет свою переменную last, чтобы следующий toggle()
-     *    не вернул фокус на мёртвый элемент.
+     * v2.3.0: фокус ставим ТОЛЬКО через Lampa.Controller.collectionFocus().
+     * Ручное снятие/добавление класса .focus и прямые вызовы Navigator.focus
+     * рассинхронизируют внутренний Navigator.active и видимую подсветку:
+     * фокус «появляется в конце и исчезает», а Back перестаёт выходить
+     * из карточки (активный контроллер уже не совпадает с видимым фокусом).
+     * collectionSet() в Lampa СБРАСЫВАЕТ фокус — поэтому после каждого
+     * Controller.toggle() делаем collectionFocus() в том же тике, один раз.
      */
-    var LONG_PRESS_ACTIVE = false;   // идëт долгое нажатие — не трогаем фокус и контроллер
+    var LONG_PRESS_ACTIVE = false;   // идёт долгое нажатие — не трогаем фокус и контроллер
 
-    function setFocusSafe($el) {
+    // Активен ли сейчас контроллер карточки (а не главный экран / онлайн-плагин)?
+    function cardControllerName() {
+        try {
+            var en = Lampa.Controller.enabled ? Lampa.Controller.enabled() : null;
+            return en && en.name ? en.name : '';
+        } catch (e) { return ''; }
+    }
+
+    function isCardControllerActive() {
+        var name = cardControllerName();
+        if (!name) return true;   // контроллер ещё не поднялся (переход) — не блокируем
+        return name.indexOf('full') !== -1;
+    }
+
+    // Фокус в пределах ЛЮБОГО активного экрана (для watchdog: постеры истории и т.п.).
+    // Не уводит фокус между экранами — цель всегда рядом с текущим фокусом.
+    function setAnyFocus($el, $container) {
         if (!$el || !$el.length) return false;
         var el = $el[0];
         if (!el || !document.contains(el)) return false;
+        if (overlayOpen() || LONG_PRESS_ACTIVE) return false;
 
-        var olds = document.querySelectorAll('.focus');
-        for (var i = 0; i < olds.length; i++) {
-            if (olds[i] !== el) olds[i].classList.remove('focus');
-        }
+        try {
+            if (Lampa.Controller && typeof Lampa.Controller.collectionFocus === 'function') {
+                var cont = ($container && $container.length) ? $container : $el.parent();
+                Lampa.Controller.collectionFocus($el, cont);
+                return true;
+            }
+        } catch (e) { dlog('[BtnsEditor] collectionFocus failed', e); }
 
-        // ВАЖНО: Navigator/Lampa работают с jQuery-объектами.
-        // Если передать сюда сырой DOM-узел, Navigator active-элемент «портится»
-        // и hover:long после этого просто не доходит до обработчиков.
-        var nav = window.Navigator || (window.Lampa && window.Lampa.Navigator);
-        var ok = false;
-        if (nav && typeof nav.focus === 'function') {
-            try { nav.focus($el); ok = true; } catch (e) { ok = false; }
-        }
-        if (!ok) el.classList.add('focus');
+        // Fallback для старых сборок без collectionFocus
+        try {
+            var olds = document.querySelectorAll('.selector.focus');
+            for (var i = 0; i < olds.length; i++) {
+                if (olds[i] !== el) olds[i].classList.remove('focus');
+            }
+            el.classList.add('focus');
+            $el.trigger('hover:focus');
+            return true;
+        } catch (e2) {}
+        return false;
+    }
 
-        try { $el.trigger('hover:focus'); } catch (e) {}
-        return true;
+    // Фокус строго внутри карточки. Если карточка не активна (открыт онлайн-плагин,
+    // главный экран и т.п.) — НЕ ТРОГАЕМ фокус, иначе ломается кнопка Назад.
+    function setFocusSafe($el, $container) {
+        if (!isCardControllerActive()) return false;
+        return setAnyFocus($el, $container);
     }
 
     /* Кнопка не имеет права остаться невидимой: если анимация не отыграла
@@ -184,17 +209,21 @@
         });
     }
 
-    /* Фокус не имеет права жить на скрытой кнопке (причина «вправо не идёт»). */
+    /* Фокус не имеет права жить на скрытой кнопке (причина «вправо не идёт»).
+       v2.3.0: уводим фокус ТОЛЬКО через контроллер. Просто снять класс .focus
+       нельзя — Navigator.active останется на скрытой кнопке и стрелки умрут,
+       а watchdog потеряет элемент из виду (ищет именно .selector.focus). */
     function removeFocusFromHidden(container) {
         rowsOf(container).each(function () {
             var $row = $(this);
             var $dead = $row.find('.full-start__button.hidden.focus');
             if (!$dead.length) return;
-            $dead.removeClass('focus');
             var $first = $row.find('.full-start__button').not('.hidden').filter(function () {
                 return this.getBoundingClientRect().width > 1;
             }).first();
-            if ($first.length) setFocusSafe($first);
+            if ($first.length) setFocusSafe($first, $row);
+            // Если увести не вышло (карточка не активна / модалка) — класс
+            // специально НЕ снимаем: watchdog и следующий toggle доведут дело.
         });
     }
 
@@ -212,8 +241,11 @@
         return true;
     }
 
-    function restoreCardController() {
-        if (!toggleAllowed(2500)) return false;
+    function restoreCardController(force) {
+        // v2.3.0: критический toggle после пересборки (фокус потерян) — без тротла,
+        // иначе фокус не восстанавливается вообще. Фоновые вызовы — с тротлом.
+        if (!force && !toggleAllowed(2500)) return false;
+        if (LONG_PRESS_ACTIVE || overlayOpen()) return false;
         try {
             var enabled = Lampa.Controller.enabled ? Lampa.Controller.enabled() : null;
             var cur = enabled && enabled.name ? enabled.name : '';
@@ -286,6 +318,7 @@
             try {
                 if (LONG_PRESS_ACTIVE) return;            // идёт зажатиe — не мешаем
                 if (overlayOpen()) { streak = 0; return; }
+                if (!cardControllerName()) { streak = 0; return; }  // переход между экранами
 
                 var focused = document.querySelector('.selector.focus');
                 if (!focused || !document.contains(focused)) { streak = 0; return; }
@@ -317,12 +350,13 @@
                     var cands = Array.prototype.filter.call(row.querySelectorAll('.full-start__button'), function (b) {
                         return !b.classList.contains('hidden') && b.getBoundingClientRect().width > 1;
                     });
-                    if (cands.length) { setFocusSafe($(cands[0])); return; }
+                    if (cands.length) { setFocusSafe($(cands[0]), $(row)); return; }
                 }
 
-                // 3) общий фолбэк — ближайший живой .selector (постеры, списки, меню)
+                // 3) общий фолбэк — ближайший живой .selector (постеры, списки, меню).
+                // setAnyFocus: остаёмся в пределах активного экрана, между экранами не прыгаем.
                 var near = findVisibleNeighbour(focused);
-                if (near) { setFocusSafe($(near)); return; }
+                if (near) { setAnyFocus($(near), $(near.parentElement)); return; }
 
                 // 4) совсем ничего — перезапускаем текущий контроллер
                 resyncCurrentController();
@@ -781,7 +815,8 @@
             var id = getButtonId(btn);
             var hide = hidden.indexOf(id) !== -1;
             btn.toggleClass('hidden', hide);
-            if (hide) btn.removeClass('focus');
+            // v2.3.0: .focus здесь НЕ снимаем вручную — это делает
+            // removeFocusFromHidden() через контроллер (см. комментарий там).
         });
         removeFocusFromHidden();
     }
@@ -1000,7 +1035,7 @@
 
         list.append(logosBtn);
 
-        // НОВОЕ v2.2.0: переключатель «Фокус на первой кнопке» (при открытии карточки)
+        // Переключатель «Фокус на первой кнопке» (при открытии карточки)
         var focusFirstOnOpen = getFocusFirstOnOpen();
         var focusSwitch = $('<div class="selector focus-first-switch">' +
             '<div style="text-align: center; padding: 1em;">Фокус на первой кнопке: ' + (focusFirstOnOpen ? 'Да' : 'Нет') + '</div>' +
@@ -1295,7 +1330,8 @@
                 } else {
                     hiddenNow.push(btnId);
                     btn.addClass('hidden');
-                    btn.removeClass('focus');
+                    // v2.3.0: .focus не снимаем вручную — фокус уведёт
+                    // removeFocusFromHidden() через контроллер при закрытии редактора.
                     item.addClass('item-hidden');
                     item.find('.dot').attr('opacity', '0');
                 }
@@ -1879,7 +1915,7 @@
         currentContainer = container;
         lastCardContainer = container;
 
-        // НОВОЕ (v2.2.0): это свежее открытие карточки (постер фильма/сериала)?
+        // Это свежее открытие карточки (постер фильма/сериала)?
         var isNewCard = !container.data('btns-opened');
         container.data('btns-opened', true);
 
@@ -2052,9 +2088,9 @@
                 }, 100);
             }
 
-            // ФИКС: строка пересобрана — нормализуем её (в т.ч. кнопки чужих плагинов),
+            // Строка пересобрана — нормализуем её (в т.ч. кнопки чужих плагинов),
             // проявляем невидимые и возвращаем фокус на видимую кнопку.
-            // НОВОЕ (v2.2.0): только что открыли карточку → фокус на первую кнопку строки
+            // Только что открыли карточку → фокус на первую кнопку строки
             var forceFirstNow = isNewCard && getFocusFirstOnOpen();
 
             setTimeout(function () {
@@ -2064,14 +2100,22 @@
                 setupButtonsObserver(container);
                 setupButtonNavigation(container, forceFirstNow ? null : preferredFocusId, forceFirstNow);
 
-                // вторая попытка: онлайн-плагины могут докинуть кнопки после нас
+                // v2.3.0: страховка только если фокуса НЕТ НИГДЕ видимого.
+                // Раньше условие «фокус не в нашей строке» отбирало фокус даже у
+                // кнопки Play, куда пользователь уже успел уйти сам.
                 if (forceFirstNow) {
                     setTimeout(function () {
-                        var $f = rowsOf(container).find('.full-start__button.focus');
-                        var alive = $f.length && !$f.hasClass('hidden') && $f[0].getBoundingClientRect().width > 1;
-                        var isOurs = alive && $f.closest('.full-start-new__buttons').length > 0;
-                        if (!isOurs) focusFirstButton(container);
-                    }, 1100);
+                        try {
+                            if (!isCardControllerActive() || overlayOpen() || LONG_PRESS_ACTIVE) return;
+                            var f = document.querySelector('.selector.focus');
+                            if (f && document.contains(f)) {
+                                var r = f.getBoundingClientRect();
+                                var s = window.getComputedStyle(f);
+                                if (r.width > 1 && r.height > 1 && s.display !== 'none' && s.visibility !== 'hidden') return;
+                            }
+                            focusFirstButton(container);
+                        } catch (e) {}
+                    }, 1200);
                 }
             }, 100);
         }, 150);
@@ -2080,32 +2124,39 @@
 
     // ========== НАВИГАЦИЯ И ОБНОВЛЕНИЕ ==========
     function setupButtonNavigation(container, preferredFocusId, forceFirst) {
-        var $row = container.find('.full-start-new__buttons');
         forceVisible(container);
         removeFocusFromHidden(container);
 
-        // ФИКС: перезапускаем контроллер ТОЛЬКО если фокус реально потерян —
-        // иначе частые toggle() обрывают долгое нажатие (модалка не открывается)
-        var $nowFocus = rowsOf(container).find('.full-start__button.focus');
+        // v2.3.0: если карточка не активна — только визуальные правки выше,
+        // контроллер и фокус не трогаем (иначе ломается Назад и уводится фокус).
+        if (!container || !container.length) return;
+        if (!isCardControllerActive() || overlayOpen() || LONG_PRESS_ACTIVE) return;
+
+        var $rowsHere = rowsOf(container);
+        var $nowFocus = $rowsHere.find('.full-start__button.focus');
         var focusAlive = $nowFocus.length && !$nowFocus.hasClass('hidden') &&
                          $nowFocus[0].getBoundingClientRect().width > 1;
-        if (!focusAlive) restoreCardController();
 
-        // НОВОЕ (v2.2.0): при открытии карточки фокус ставим на ПЕРВУЮ кнопку строки
-        if (forceFirst) {
-            setTimeout(function () {
-                if (focusFirstButton(container)) return;
-                setupButtonNavigation(container, null, false);
-            }, 60);
-            return;
-        }
+        // Один критический toggle на пересборку: collectionSet ПЛЮС collectionFocus
+        // внутри Lampa идут парой. Без force-тротла фокус не восстанавливался вообще.
+        if (!focusAlive) restoreCardController(true);
 
+        // Фокус двигаем в следующем тике — чтобы toggle успел пересобрать коллекцию.
+        // (collectionSet сбрасывает фокус — двигать надо строго ПОСЛЕ него, один раз.)
         setTimeout(function () {
-            var rowNow = container.find('.full-start-new__buttons');
-            if (!rowNow.length) return;
+            if (!isCardControllerActive() || overlayOpen() || LONG_PRESS_ACTIVE) return;
 
-            var $focused = rowNow.find('.full-start__button.focus');
-            if ($focused.length && !$focused.hasClass('hidden') && $focused[0].getBoundingClientRect().width > 1) return;
+            var rowNow = container.find('.full-start-new__buttons');
+            if (!rowNow.length || !document.contains(rowNow[0])) return;
+
+            // Свежее открытие карточки: фокус — на первую кнопку, всегда.
+            if (forceFirst) {
+                var $f = firstVisibleButton(container);
+                if ($f && $f.length) { setFocusSafe($f, rowNow); return; }
+            } else {
+                var $focused = rowNow.find('.full-start__button.focus');
+                if ($focused.length && !$focused.hasClass('hidden') && $focused[0].getBoundingClientRect().width > 1) return;
+            }
 
             var $target = null;
             if (preferredFocusId) {
@@ -2116,30 +2167,28 @@
             if (!$target || !$target.length) {
                 $target = firstVisibleButton(container);
             }
-            if ($target && $target.length) setFocusSafe($target);
-        }, 120);
+            if ($target && $target.length) setFocusSafe($target, rowNow);
+        }, 60);
     }
 
+    // v2.3.0: фоновое освежение БЕЗ toggle и фокуса. Раньше здесь был второй
+    // setupButtonNavigation параллельно с завершением reorder — два toggle и два
+    // перемещения фокуса гонялись друг с другом: фокус «появлялся и исчезал».
+    // Владельцем фокуса после пересборки является только setupButtonNavigation
+    // из завершения reorder/applyChanges.
     function refreshController() {
-        if (!Lampa.Controller || typeof Lampa.Controller.toggle !== 'function') return;
+        if (!currentContainer) return;
 
         setTimeout(function () {
             try {
-                restoreCardController();
-
-                if (currentContainer) {
-                    setTimeout(function () {
-                        moveForeignToEnd(currentContainer);
-                        normalizeButtonsRow(currentContainer);
-                        setupButtonsObserver(currentContainer);
-                        setupButtonNavigation(currentContainer, null);
-                    }, 100);
-                }
+                moveForeignToEnd(currentContainer);
+                normalizeButtonsRow(currentContainer);
+                setupButtonsObserver(currentContainer);
             } catch (e) {}
         }, 50);
     }
 
-    // ========== ФИКС v2.1.1: ОТКРЫТИЕ РЕДАКТОРА ПО ЗАЖАТИЮ ==========
+    // ========== ОТКРЫТИЕ РЕДАКТОРА ПО ЗАЖАТИЮ ==========
     var EDITOR_BUSY = false;
     var DEBUG = false;
 
@@ -2148,14 +2197,14 @@
     }
 
     function getShowOrderButton() {
-        // v2.2.0: кнопка «Порядок» отключена по умолчанию — долгого зажатия хватает
+        // Кнопка «Порядок» отключена по умолчанию — долгого зажатия хватает
         return Lampa.Storage.get('buttons_show_order_btn', false) === true;
     }
     function setShowOrderButton(v) {
         Lampa.Storage.set('buttons_show_order_btn', !!v);
     }
 
-    // НОВОЕ (v2.2.0): при открытии карточки фокус — на первую кнопку строки
+    // При открытии карточки фокус — на первую кнопку строки
     function getFocusFirstOnOpen() {
         return Lampa.Storage.get('buttons_focus_first_on_open', true) !== false;
     }
@@ -2170,13 +2219,15 @@
         if (!rows.length) return $found;
 
         rows.each(function () {
+            // v2.3.0: opacity НЕ проверяем — во время анимации появления она 0,
+            // но кнопка уже в коллекции Lampa и фокусируема. Проверяем display/rect.
             var $c = $(this).children('.full-start__button').filter(function () {
                 var $b = $(this);
                 if ($b.hasClass('hidden')) return false;
                 if ($b.hasClass('button--edit-order')) return false;
                 if ($b.hasClass('button--play')) return false;
                 var st = window.getComputedStyle(this);
-                if (parseFloat(st.opacity) < 0.15) return false;
+                if (st.display === 'none' || st.visibility === 'hidden') return false;
                 return this.getBoundingClientRect().width > 1;
             }).first();
 
@@ -2189,8 +2240,8 @@
     function focusFirstButton(container) {
         var $b = firstVisibleButton(container);
         if (!$b.length) return false;
-        setFocusSafe($b);
-        return true;
+        var $row = rowsOf(container).first();
+        return setFocusSafe($b, $row.length ? $row : $b.parent());
     }
 
     /* Кнопка «Порядок» убрана (зажатию хватает). подчищаем её остатки от прошлых версий. */
@@ -2448,7 +2499,9 @@
                                 setTimeout(function () {
                                     targetContainer.removeClass('buttons-loading');
                                 }, 200);
-                                refreshController();
+                                // v2.3.0: refreshController() здесь убран — он дублировал
+                                // setupButtonNavigation из завершения reorder и устраивал
+                                // гонку двух toggle (фокус мигал и исчезал).
                             }
                         }
                     }
@@ -2524,7 +2577,6 @@
 
     window.cardButtonsEditor = {
         open: window.openButtonEditor,
-        version: VERSION,
 
         // Ручной вызов «починить фокус» — можно повесить на любую кнопку/жест
         repairFocus: function () {
@@ -2545,14 +2597,13 @@
 
         // Поставить фокус на первую кнопку текущей карточки вручную
         focusFirst: function () {
-            return focusFirstButton(lastCardContainer) ? 'готово' : 'кнопки не найдены';
+            return focusFirstButton(lastCardContainer) ? 'готово' : 'не вышло (карточка не активна или кнопок нет)';
         },
 
         // Диагностика: что видит плагин
         info: function () {
             var rows = rowsOf(null);
             return {
-                version: VERSION,
                 rows_found: rows.length,
                 buttons_in_row: rows.find('.full-start__button').length,
                 managed: rows.find('.full-start__button').filter(function () {
@@ -2566,7 +2617,14 @@
                 }).length,
                 order_btn: rows.find('.button--edit-order').length,
                 watchdog: !!window.__btnsFocusWatchdog,
-                editor_busy: EDITOR_BUSY
+                editor_busy: EDITOR_BUSY,
+                controller: cardControllerName(),
+                focus_visible: (function () {
+                    var f = document.querySelector('.selector.focus');
+                    if (!f || !document.contains(f)) return 'none';
+                    var r = f.getBoundingClientRect();
+                    return (r.width > 1 ? 'yes' : 'zero-rect') + ' ' + (f.className || '').slice(0, 60);
+                })()
             };
         },
 
@@ -2585,7 +2643,7 @@
         } catch (e) {}
     }, 3000);
 
-    // ФИКС v2.2.0: не выходим навсегда, если Lampa ещё не готова на момент загрузки скрипта
+    // Не выходим навсегда, если Lampa ещё не готова на момент загрузки скрипта
     function bootWhenReady(cb) {
         if (typeof Lampa !== 'undefined' && typeof $ !== 'undefined') { cb(); return; }
 
