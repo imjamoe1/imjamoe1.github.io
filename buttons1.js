@@ -9,7 +9,7 @@
     }
     window.cardButtonsEditorFixed = true;
 
-    var VERSION = '2.0.0';
+    var VERSION = '2.1.0';
 
     var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play', 'button--continue-watch', 'continue--online', 'continue--torrent'];
 
@@ -76,6 +76,61 @@
         return result;
     }
 
+    // ========== ФИКС: ЧУЖИЕ КНОПКИ (НОВОЕ) ==========
+    /* Продолжить просмотр (continue--online / continue--torrent), кнопка Play
+       и любые кнопки других плагинов живут в той же строке .full-start-new__buttons.
+       Они НЕ подчиняются редактору: их нельзя detach, скрывать, переименовывать.
+       Раньше .children().detach() забирал их вместе с нашими — и «Продолжить
+       просмотр» пропадала до перерисовки карточки. */
+
+    // Принадлежит ли кнопка редактору (только её мы переставляем/скрываем)
+    function isManagedButton($el) {
+        if (!$el || !$el.length) return false;
+        if (!$el.hasClass('full-start__button')) return false;      // посторонний markup — не наш
+        if ($el.hasClass('button--edit-order')) return false;       // своя служебная — удаляется
+        return !isExcluded($el);                                    // continue / play / чужие — не наш
+    }
+
+    // Убираем из строки ТОЛЬКО управляемые кнопки, всё чужое остаётся на своих местах
+    function detachManagedButtons(container) {
+        var target = rowsOf(container);
+        if (!target.length) return 0;
+
+        var count = 0;
+        target.each(function () {
+            $(this).children().each(function () {
+                var $el = $(this);
+                if ($el.hasClass('button--edit-order')) { $el.remove(); return; }
+                if (isManagedButton($el)) { $el.detach(); count++; }
+            });
+        });
+        return count;
+    }
+
+    /* После пересборки наши кнопки попадают в конец строки, а чужие (которые мы
+       не отсоединяли) оказываются ПЕРЕД ними. Возвращаем чужие в конец — так их
+       ставит сам плагин «Продолжить просмотр» (element.append).
+       Кнопку Play не трогаем: она должна оставаться первой. */
+    function moveForeignToEnd(container) {
+        var target = rowsOf(container);
+        if (!target.length) return;
+
+        target.each(function () {
+            var $row = $(this);
+            var foreign = [];
+            $row.children().each(function () {
+                var $el = $(this);
+                if (isManagedButton($el)) return;
+                if ($el.hasClass('button--edit-order')) return;
+                if ($el.hasClass('button--play')) return;
+                foreign.push($el);
+            });
+            foreign.forEach(function ($el) {
+                $row.append($el);   // перенос того же элемента — дублей не создаёт
+            });
+        });
+    }
+
     // ========== ФИКС ФОКУСА: СЛУЖЕБНЫЕ ФУНКЦИИ (НОВОЕ) ==========
     function rowsOf(container) {
         return container && container.length ? container.find('.full-start-new__buttons') : $('.full-start-new__buttons');
@@ -115,6 +170,7 @@
     function forceVisible(container) {
         rowsOf(container).find('.full-start__button').each(function () {
             var el = this;
+            if (!isManagedButton($(el))) return;      // ФИКС: чужие кнопки не трогаем
             if (el.classList.contains('hidden')) return;
             var st = window.getComputedStyle(el);
             if (parseFloat(st.opacity) < 0.95 && (st.animationName === 'none' || st.animationPlayState === 'paused')) {
@@ -254,6 +310,7 @@
             var list = [];
             $row.find('.full-start__button').each(function () {
                 var $b = $(this);
+                if (!isManagedButton($b)) return;     // ФИКС: continue-watch и чужие кнопки не трогаем
                 if (!$b.attr('data-stable-id')) getButtonId($b);
                 if (hasButtonDisplayMode(getButtonId($b))) applyButtonDisplayModes([$b]);
                 list.push($b);
@@ -1410,7 +1467,8 @@
 
         var targetContainer = currentContainer.find('.full-start-new__buttons');
         if (!targetContainer.length) return;
-        targetContainer.find('.full-start__button').not('.button--edit-order').detach();
+        // ФИКС: отсоединяем только управляемые кнопки, «Продолжить просмотр» и чужие остаются
+        detachManagedButtons(currentContainer);
 
         var itemOrder = getItemOrder();
         var visibleButtons = [];
@@ -1541,6 +1599,7 @@
 
         // ФИКС: пересобрали строку — чиним видимость и фокус, отдаём управление Lampa
         setTimeout(function () {
+            moveForeignToEnd(currentContainer);
             normalizeButtonsRow(currentContainer);
             setupButtonsObserver(currentContainer);
             setupButtonNavigation(currentContainer, preferredFocusId);
@@ -1800,7 +1859,9 @@
             currentButtons = filteredButtons;
             applyHiddenButtons(filteredButtons);
             applyButtonDisplayModes(filteredButtons);
-            targetContainer.children().detach();
+            // ФИКС: было targetContainer.children().detach() — это уносило кнопки
+            // «Продолжить просмотр» и кнопки других плагинов. Теперь убираем только свои.
+            detachManagedButtons(container);
 
             var visibleButtons = [];
             var itemOrder = getItemOrder();
@@ -1927,6 +1988,7 @@
             // ФИКС: строка пересобрана — нормализуем её (в т.ч. кнопки чужих плагинов),
             // проявляем невидимые и возвращаем фокус на видимую кнопку.
             setTimeout(function () {
+                moveForeignToEnd(container);
                 normalizeButtonsRow(container);
                 setupButtonsObserver(container);
                 setupButtonNavigation(container, preferredFocusId);
@@ -1974,6 +2036,7 @@
 
                 if (currentContainer) {
                     setTimeout(function () {
+                        moveForeignToEnd(currentContainer);
                         normalizeButtonsRow(currentContainer);
                         setupButtonsObserver(currentContainer);
                         setupButtonNavigation(currentContainer, null);
