@@ -1,8 +1,15 @@
 (function() {
     'use strict';
 
-    var EXCLUDED_CLASSES = ['button--edit-order', 'button--color', 'button--play', 'button--continue-watch', 'continue--online', 'continue--torrent'];
-    
+    var EXCLUDED_CLASSES = [
+        'button--edit-order',
+        'button--color',
+        'button--play',
+        'button--continue-watch',
+        'continue--online',
+        'continue--torrent'
+    ];
+
     var DEFAULT_GROUPS = [
         { name: 'online', patterns: ['online', 'lampac', 'modss', 'showy'], label: 'Онлайн' },
         { name: 'torrent', patterns: ['torrent'], label: 'Торренты' },
@@ -171,9 +178,9 @@
 
     function applyColoredIcons() {
         if (!currentContainer) return;
-        
+
         var coloredLogos = getColoredLogos();
-        
+
         if (coloredLogos) {
             replaceIcons();
             setupIconObserver();
@@ -188,7 +195,7 @@
 
     function replaceIcons() {
         if (!currentContainer) return;
-        
+
         currentContainer.find('.full-start__button.view--online svg').each(function() {
             var svg = $(this);
             if (!svg.attr('data-replaced')) {
@@ -231,7 +238,7 @@
                             <path d="M895 4306 c-16 -7 -59 -44 -95 -82 -284 -302 -487 -669 -586 -1060 -57 -227 -69 -330 -69 -604 0 -274 12 -377 69 -604 86 -339 253 -666 483 -943 156 -189 209 -225 300 -208 49 9 109 69 118 118 13 67 -1 103 -72 180 -389 422 -583 908 -583 1457 0 551 193 1032 584 1459 45 48 67 81 72 105 24 131 -102 234 -221 182z"/>
                             <path d="M4095 4306 c-41 -18 -83 -69 -91 -111 -12 -65 3 -102 73 -178 388 -422 583 -909 583 -1457 0 -548 -195 -1035 -583 -1457 -71 -77 -85 -113 -72 -180 9 -49 69 -109 118 -118 77 -15 105 -1 199 96 272 279 482 659 583 1053 58 225 70 331 70 606 0 275 -12 381 -70 606 -101 394 -301 756 -585 1058 -88 94 -148 116 -225 82z"/>
                             <path d="M1525 3695 c-83 -28 -274 -269 -364 -458 -53 -111 -95 -234 -123 -358 -20 -91 -23 -130 -23 -319 0 -189 3 -228 23 -319 28 -124 70 -247 123 -358 92 -193 290 -440 371 -461 102 -27 198 46 198 151 0 60 -8 76 -83 157 -32 36 -83 101 -112 145 -142 215 -205 425 -205 685 0 260 63 470 205 685 29 44 80 109 112 145 75 81 83 97 83 158 0 107 -103 181 -205 147z"/>
-                            <path d ="M3513 3700 c-76 -17 -123 -76 -123 -153 0 -60 8 -76 83 -157 153 -168 262 -390 302 -614 19 -114 19 -318 0 -432 -40 -224 -149 -446 -302 -614 -75 -81 -83 -97 -83 -157 0 -105 96 -178 198 -151 81 21 279 268 371 461 53 111 95 234 123 358 20 91 23 130 23 319 0 189 -3 228 -23 319 -61 273 -193 531 -367 719 -88 95 -133 118 -202 102z"/>
+                            <path d="M3513 3700 c-76 -17 -123 -76 -123 -153 0 -60 8 -76 83 -157 153 -168 262 -390 302 -614 19 -114 19 -318 0 -432 -40 -224 -149 -446 -302 -614 -75 -81 -83 -97 -83 -157 0 -105 96 -178 198 -151 81 21 279 268 371 461 53 111 95 234 123 358 20 91 23 130 23 319 0 189 -3 228 -23 319 -61 273 -193 531 -367 719 -88 95 -133 118 -202 102z"/>
                             <path d="M2435 3235 c-417 -77 -668 -518 -519 -912 111 -298 421 -488 723 -445 326 46 557 277 603 603 41 289 -136 595 -412 710 -130 55 -260 69 -395 44z m197 -316 c77 -17 137 -50 190 -107 57 -61 83 -110 98 -190 22 -111 -12 -222 -96 -312 -138 -148 -359 -156 -510 -18 -96 88 -138 210 -114 330 16 82 42 132 99 191 52 55 97 81 174 102 65 17 92 18 159 4z"/>
                         </g>
                     </svg>
@@ -243,14 +250,14 @@
 
     function restoreOriginalIcons() {
         if (!currentContainer) return;
-        
+
         currentContainer.find('svg[data-replaced="true"]').each(function() {
             var $this = $(this);
             var $button = $this.closest('.full-start__button');
-            
+
             var btnId = getButtonId($button);
             var originalBtn = findButton(btnId);
-            
+
             if (originalBtn) {
                 var originalIcon = originalBtn.find('svg').first();
                 if (originalIcon.length) {
@@ -264,7 +271,7 @@
         if (window.iconObserver) {
             window.iconObserver.disconnect();
         }
-        
+
         var observer = new MutationObserver(function(mutations) {
             var shouldUpdate = false;
             mutations.forEach(function(mutation) {
@@ -273,7 +280,7 @@
                         var node = mutation.addedNodes[i];
                         if (node.nodeType === 1) {
                             var $node = $(node);
-                            if ($node.hasClass('full-start__button') || 
+                            if ($node.hasClass('full-start__button') ||
                                 $node.find('.full-start__button').length > 0) {
                                 shouldUpdate = true;
                                 break;
@@ -282,7 +289,7 @@
                     }
                 }
             });
-            
+
             if (shouldUpdate) {
                 setTimeout(function() {
                     if (getColoredLogos()) {
@@ -296,7 +303,7 @@
             childList: true,
             subtree: true
         });
-        
+
         window.iconObserver = observer;
     }
 
@@ -306,45 +313,42 @@
         var classes = button.attr('class') || '';
         var text = button.find('span').text().trim().replace(/\s+/g, '_');
         var subtitle = button.attr('data-subtitle') || '';
-        
+
         if (classes.indexOf('modss') !== -1 || text.indexOf('MODS') !== -1 || text.indexOf('MOD') !== -1) {
             return 'modss_online_button';
         }
-        
+
         if (classes.indexOf('showy') !== -1 || text.indexOf('Showy') !== -1) {
             return 'showy_online_button';
         }
-        
-        // Особый случай для кнопки рейтинга - используем фиксированный ID
+
         if (classes.indexOf('button--rating') !== -1 || classes.indexOf('view--rating') !== -1) {
             return 'button--rating';
         }
-        
-        var viewClasses = classes.split(' ').filter(function(c) { 
-            return c.indexOf('view--') === 0 || c.indexOf('button--') === 0; 
+
+        var viewClasses = classes.split(' ').filter(function(c) {
+            return c.indexOf('view--') === 0 || c.indexOf('button--') === 0;
         }).join('_');
-        
+
         if (!viewClasses && !text) {
             return 'button_unknown_' + Math.random().toString(36).substr(2, 9);
         }
-        
+
         var id = viewClasses + '_' + text;
-        
+
         if (subtitle) {
             id = id + '_' + subtitle.replace(/\s+/g, '_').substring(0, 30);
         }
-        
+
         return id;
     }
 
     function getButtonId(button) {
-        // Проверяем, является ли кнопка кнопкой рейтинга
         var classes = button.attr('class') || '';
         if (classes.indexOf('button--rating') !== -1 || classes.indexOf('view--rating') !== -1) {
-            // Для кнопки рейтинга всегда используем фиксированный ID
             return 'button--rating';
         }
-        
+
         var stableId = button.attr('data-stable-id');
         if (!stableId) {
             stableId = generateButtonId(button);
@@ -384,7 +388,7 @@
 
     function getButtonType(button) {
         var classes = button.attr('class') || '';
-        
+
         for (var i = 0; i < DEFAULT_GROUPS.length; i++) {
             var group = DEFAULT_GROUPS[i];
             for (var j = 0; j < group.patterns.length; j++) {
@@ -393,7 +397,7 @@
                 }
             }
         }
-        
+
         return 'other';
     }
 
@@ -408,8 +412,8 @@
     }
 
     function categorizeButtons(container) {
-        var allButtons = container.find('.full-start__button').not('.button--edit-order, .button--color, .button--play');
-        
+        var allButtons = container.find('.full-start__button');
+
         var categories = {
             online: [],
             torrent: [],
@@ -424,11 +428,11 @@
 
         allButtons.each(function() {
             var $btn = $(this);
-            
+
             if (isExcluded($btn)) return;
 
             var type = getButtonType($btn);
-            
+
             if (categories[type]) {
                 categories[type].push($btn);
             } else {
@@ -441,10 +445,10 @@
 
     function sortByCustomOrder(buttons) {
         var customOrder = getCustomOrder();
-        
+
         var priority = [];
         var regular = [];
-        
+
         buttons.forEach(function(btn) {
             var id = getButtonId(btn);
             if (id === 'modss_online_button' || id === 'showy_online_button') {
@@ -453,7 +457,7 @@
                 regular.push(btn);
             }
         });
-        
+
         priority.sort(function(a, b) {
             var idA = getButtonId(a);
             var idB = getButtonId(b);
@@ -463,7 +467,7 @@
             if (idB === 'showy_online_button') return 1;
             return 0;
         });
-        
+
         if (!customOrder.length) {
             regular.sort(function(a, b) {
                 var typeOrder = ['online', 'torrent', 'trailer', 'rating', 'favorite', 'subscribe', 'book', 'reaction', 'other'];
@@ -505,7 +509,6 @@
     function applyButtonAnimation(buttons) {
         buttons.forEach(function(btn, index) {
             btn.css({
-                'opacity': '0',
                 'animation': 'button-fade-in 0.4s ease forwards',
                 'animation-delay': (index * 0.08) + 's'
             });
@@ -533,15 +536,14 @@
         var text = btn.find('span').text().trim();
         var classes = btn.attr('class') || '';
         var subtitle = btn.attr('data-subtitle') || '';
-        
-        // Для кнопки рейтинга используем специальное название
+
         if (btnId === 'button--rating') {
             return 'Оценить';
         }
-        
+
         if (!text) {
-            var viewClass = classes.split(' ').find(function(c) { 
-                return c.indexOf('view--') === 0 || c.indexOf('button--') === 0; 
+            var viewClass = classes.split(' ').find(function(c) {
+                return c.indexOf('view--') === 0 || c.indexOf('button--') === 0;
             });
             if (viewClass) {
                 text = viewClass.replace('view--', '').replace('button--', '').replace(/_/g, ' ');
@@ -551,21 +553,21 @@
             }
             return text;
         }
-        
+
         var sameTextCount = 0;
         allButtons.forEach(function(otherBtn) {
             if (otherBtn.find('span').text().trim() === text) {
                 sameTextCount++;
             }
         });
-        
+
         if (sameTextCount > 1) {
             if (subtitle) {
                 return text + ' <span style="opacity:0.5">(' + subtitle.substring(0, 30) + ')</span>';
             }
-            
-            var viewClass = classes.split(' ').find(function(c) { 
-                return c.indexOf('view--') === 0; 
+
+            var viewClass = classes.split(' ').find(function(c) {
+                return c.indexOf('view--') === 0;
             });
             if (viewClass) {
                 var identifier = viewClass.replace('view--', '').replace(/_/g, ' ');
@@ -573,7 +575,7 @@
                 return text + ' <span style="opacity:0.5">(' + identifier + ')</span>';
             }
         }
-        
+
         return text;
     }
 
@@ -590,11 +592,11 @@
     function saveItemOrder() {
         var order = [];
         var items = $('.menu-edit-list .menu-edit-list__item').not('.colored-logos-switch, .viewmode-switch, .color-reset-button');
-        
+
         items.each(function() {
             var $item = $(this);
             var itemType = $item.data('itemType');
-            
+
             if (itemType === 'color') {
                 order.push({
                     type: 'color',
@@ -607,7 +609,7 @@
                 });
             }
         });
-        
+
         setItemOrder(order);
     }
 
@@ -619,7 +621,7 @@
         }
 
         currentContainer = cardElement;
-        
+
         if (pageName) {
             currentPageName = pageName;
         } else {
@@ -642,7 +644,6 @@
             return;
         }
 
-        // Собираем кнопки
         var categories = categorizeButtons(cardElement);
         var allButtons = []
             .concat(categories.online)
@@ -654,35 +655,33 @@
             .concat(categories.book)
             .concat(categories.reaction)
             .concat(categories.other);
-        
+
         allButtons = sortByCustomOrder(allButtons);
         allButtons = mergeOriginalButtons(allButtons);
         allButtons = sortByCustomOrder(allButtons);
         allButtonsCache = allButtons;
-        
+
         var colors = getColors();
         var buttonsInColors = [];
         colors.forEach(function(color) {
             buttonsInColors = buttonsInColors.concat(color.buttons);
         });
-        
+
         var filteredButtons = allButtons.filter(function(btn) {
             return buttonsInColors.indexOf(getButtonId(btn)) === -1;
         });
-        
+
         currentButtons = filteredButtons;
-        
-        // Строим интерфейс
+
         var list = $('<div class="menu-edit-list"></div>');
         var hidden = getHiddenButtons();
-        var colors = getColors();
         var itemOrder = getItemOrder();
 
         var currentMode = getViewMode();
         var modeBtn = $('<div class="selector viewmode-switch">' +
             '<div style="text-align: center; padding: 1em;">Вид кнопок: ' + MODES[currentMode] + '</div>' +
             '</div>');
-        
+
         modeBtn.on('hover:enter', function() {
             var modes = Object.keys(MODES);
             var idx = modes.indexOf(currentMode);
@@ -690,7 +689,7 @@
             currentMode = modes[idx];
             setViewMode(currentMode);
             $(this).find('div').text('Вид кнопок: ' + MODES[currentMode]);
-            
+
             if (currentContainer) {
                 var target = currentContainer.find('.full-start-new__buttons');
                 target.removeClass('icons-only always-text');
@@ -698,21 +697,21 @@
                 if (currentMode === 'always') target.addClass('always-text');
             }
         });
-        
+
         list.append(modeBtn);
 
         var coloredLogos = getColoredLogos();
         var logosBtn = $('<div class="selector colored-logos-switch">' +
             '<div style="text-align: center; padding: 1em;">Цветные лого: ' + (coloredLogos ? 'Да' : 'Нет') + '</div>' +
             '</div>');
-        
+
         logosBtn.on('hover:enter', function() {
             var newValue = !coloredLogos;
             setColoredLogos(newValue);
             coloredLogos = newValue;
             $(this).find('div').text('Цветные лого: ' + (coloredLogos ? 'Да' : 'Нет'));
         });
-        
+
         list.append(logosBtn);
 
         var header = $('<div class="menu-edit-list__header">' +
@@ -823,12 +822,12 @@
             item.find('.menu-edit-list__delete').on('hover:enter', function() {
                 var colorId = color.id;
                 var colorButtons = color.buttons.slice();
-                
+
                 deleteColor(colorId);
-                
+
                 var itemOrder = getItemOrder();
                 var newItemOrder = [];
-                
+
                 for (var i = 0; i < itemOrder.length; i++) {
                     if (itemOrder[i].type === 'color' && itemOrder[i].id === colorId) {
                         continue;
@@ -847,9 +846,9 @@
                     }
                     newItemOrder.push(itemOrder[i]);
                 }
-                
+
                 setItemOrder(newItemOrder);
-                
+
                 var customOrder = getCustomOrder();
                 var newCustomOrder = [];
                 for (var i = 0; i < customOrder.length; i++) {
@@ -865,10 +864,10 @@
                     }
                 }
                 setCustomOrder(newCustomOrder);
-                
+
                 item.remove();
                 Lampa.Noty.show('Цвет удален');
-                
+
                 setTimeout(function() {
                     if (currentContainer) {
                         currentContainer.data('buttons-processed', false);
@@ -879,7 +878,7 @@
                     }
                 }, 50);
             });
-            
+
             return item;
         }
 
@@ -928,15 +927,15 @@
             item.find('.menu-edit-list__display-mode').on('hover:enter', function() {
                 var currentMode = parseInt($(this).attr('data-mode')) || 1;
                 var newMode = currentMode >= 3 ? 1 : currentMode + 1;
-                
+
                 $(this).attr('data-mode', newMode);
                 $(this).find('.mode-number').text(newMode);
-                
+
                 setButtonDisplayMode(btnId, newMode);
-                
+
                 btn.removeClass('button-mode-1 button-mode-2 button-mode-3');
                 btn.addClass('button-mode-' + newMode);
-                
+
                 applyButtonDisplayModes([btn]);
             });
 
@@ -975,7 +974,7 @@
             item.find('.menu-edit-list__rename').on('hover:enter', function() {
                 var currentName = getButtonDisplayName(btn, currentButtons).replace(/<[^>]*>/g, '');
                 currentName = currentName.replace('(без текста)', '').trim();
-                
+
                 Lampa.Modal.close();
                 setTimeout(function() {
                     Lampa.Input.edit({
@@ -1000,7 +999,7 @@
             item.find('.toggle').on('hover:enter', function() {
                 var hidden = getHiddenButtons();
                 var index = hidden.indexOf(btnId);
-                
+
                 if (index !== -1) {
                     hidden.splice(index, 1);
                     btn.removeClass('hidden');
@@ -1012,13 +1011,13 @@
                     item.addClass('item-hidden');
                     item.find('.dot').attr('opacity', '0');
                 }
-                
+
                 setHiddenButtons(hidden);
             });
-            
+
             return item;
         }
-        
+
         if (itemOrder.length > 0) {
             itemOrder.forEach(function(item) {
                 if (item.type === 'color') {
@@ -1033,7 +1032,7 @@
                     }
                 }
             });
-            
+
             currentButtons.forEach(function(btn) {
                 var btnId = getButtonId(btn);
                 var found = itemOrder.some(function(item) {
@@ -1043,7 +1042,7 @@
                     list.append(createButtonItem(btn));
                 }
             });
-            
+
             colors.forEach(function(color) {
                 var found = itemOrder.some(function(item) {
                     return item.type === 'color' && item.id === color.id;
@@ -1056,7 +1055,7 @@
             colors.forEach(function(color) {
                 list.append(createColorItem(color));
             });
-            
+
             currentButtons.forEach(function(btn) {
                 list.append(createButtonItem(btn));
             });
@@ -1065,7 +1064,7 @@
         var resetBtn = $('<div class="selector color-reset-button">' +
             '<div style="text-align: center; padding: 1em;">Сбросить по умолчанию</div>' +
         '</div>');
-        
+
         resetBtn.on('hover:enter', function() {
             Lampa.Storage.set('button_renamed', {});
             Lampa.Storage.set('button_custom_order', []);
@@ -1077,26 +1076,25 @@
             Lampa.Storage.set('button_display_modes', {});
             Lampa.Modal.close();
             Lampa.Noty.show('Настройки сброшены');
-            
+
             setTimeout(function() {
                 if (currentContainer) {
-                    currentContainer.find('button--edit-order', 'button--color', 'button--play').remove();
                     currentContainer.data('buttons-processed', false);
-                    
+
                     var targetContainer = currentContainer.find('.full-start-new__buttons');
                     var existingButtons = targetContainer.find('.full-start__button').toArray();
-                    
+
                     allButtonsOriginal.forEach(function(originalBtn) {
                         var btnId = getButtonId(originalBtn);
                         var exists = false;
-                        
+
                         for (var i = 0; i < existingButtons.length; i++) {
                             if (getButtonId($(existingButtons[i])) === btnId) {
                                 exists = true;
                                 break;
                             }
                         }
-                        
+
                         if (!exists) {
                             var clonedBtn = originalBtn.clone(true, true);
                             clonedBtn.css({
@@ -1106,7 +1104,7 @@
                             targetContainer.append(clonedBtn);
                         }
                     });
-                    
+
                     reorderButtons(currentContainer);
                     refreshController();
                 }
@@ -1116,7 +1114,7 @@
         list.append(resetBtn);
 
         $('body').addClass('btns-plugin-open');
-        
+
         Lampa.Modal.open({
             title: 'Редактор кнопок',
             html: list,
@@ -1134,40 +1132,40 @@
 
     function applyChanges() {
         if (!currentContainer) return;
-        
+
         var categories = categorizeButtons(currentContainer);
         var allButtons = []
-                .concat(categories.online)
-                .concat(categories.torrent)
-                .concat(categories.trailer)
-                .concat(categories.rating)
-                .concat(categories.favorite)
-                .concat(categories.subscribe)
-                .concat(categories.book)
-                .concat(categories.reaction)
-                .concat(categories.other);
-        
+            .concat(categories.online)
+            .concat(categories.torrent)
+            .concat(categories.trailer)
+            .concat(categories.rating)
+            .concat(categories.favorite)
+            .concat(categories.subscribe)
+            .concat(categories.book)
+            .concat(categories.reaction)
+            .concat(categories.other);
+
         allButtons = sortByCustomOrder(allButtons);
         allButtons = mergeOriginalButtons(allButtons);
         allButtons = sortByCustomOrder(allButtons);
         allButtonsCache = allButtons;
-        
+
         var colors = getColors();
         var colorsUpdated = false;
-        
+
         colors.forEach(function(color) {
             var updatedButtons = [];
             var usedButtons = [];
-            
+
             color.buttons.forEach(function(oldBtnId) {
                 var found = false;
-                
+
                 for (var i = 0; i < allButtons.length; i++) {
                     var btn = allButtons[i];
                     var newBtnId = getButtonId(btn);
-                    
+
                     if (usedButtons.indexOf(newBtnId) !== -1) continue;
-                    
+
                     if (newBtnId === oldBtnId) {
                         updatedButtons.push(newBtnId);
                         usedButtons.push(newBtnId);
@@ -1175,17 +1173,17 @@
                         break;
                     }
                 }
-                
+
                 if (!found) {
                     for (var i = 0; i < allButtons.length; i++) {
                         var btn = allButtons[i];
                         var newBtnId = getButtonId(btn);
-                        
+
                         if (usedButtons.indexOf(newBtnId) !== -1) continue;
-                        
+
                         var text = btn.find('span').text().trim();
                         var classes = btn.attr('class') || '';
-                        
+
                         if ((oldBtnId.indexOf('modss') !== -1 || oldBtnId.indexOf('MODS') !== -1) &&
                             (classes.indexOf('modss') !== -1 || text.indexOf('MODS') !== -1)) {
                             updatedButtons.push(newBtnId);
@@ -1201,56 +1199,51 @@
                         }
                     }
                 }
-                
+
                 if (!found) {
                     updatedButtons.push(oldBtnId);
                 }
             });
-            
-            if (updatedButtons.length !== color.buttons.length || 
+
+            if (updatedButtons.length !== color.buttons.length ||
                 updatedButtons.some(function(id, i) { return id !== color.buttons[i]; })) {
                 color.buttons = updatedButtons;
                 colorsUpdated = true;
             }
         });
-        
+
         if (colorsUpdated) {
             setColors(colors);
         }
-        
+
         var buttonsInColors = [];
         colors.forEach(function(color) {
             buttonsInColors = buttonsInColors.concat(color.buttons);
         });
-        
+
         var filteredButtons = allButtons.filter(function(btn) {
             return buttonsInColors.indexOf(getButtonId(btn)) === -1;
         });
-        
+
         currentButtons = filteredButtons;
         applyHiddenButtons(filteredButtons);
         applyButtonDisplayModes(filteredButtons);
-        
+
         var targetContainer = currentContainer.find('.full-start-new__buttons');
         if (!targetContainer.length) return;
 
-        targetContainer.find('.full-start__button').not('.button--edit-order').detach();
-        
+        targetContainer.children('.full-start__button').not('.button--continue-watch, .button--edit-order, .button--color, .button--play').detach();
+
         var itemOrder = getItemOrder();
         var visibleButtons = [];
-        var colors = getColors();
-        var buttonsInColors = [];
-        colors.forEach(function(color) {
-            buttonsInColors = buttonsInColors.concat(color.buttons);
-        });
-        
+
         applyRenamedButtons(allButtons);
         applyButtonDisplayModes(allButtons);
-        
+
         if (itemOrder.length > 0) {
             var addedColors = [];
             var addedButtons = [];
-            
+
             itemOrder.forEach(function(item) {
                 if (item.type === 'color') {
                     var color = colors.find(function(f) { return f.id === item.id; });
@@ -1272,7 +1265,7 @@
                     }
                 }
             });
-            
+
             currentButtons.forEach(function(btn) {
                 var btnId = getButtonId(btn);
                 if (addedButtons.indexOf(btnId) === -1 && !btn.hasClass('hidden') && buttonsInColors.indexOf(btnId) === -1) {
@@ -1281,17 +1274,17 @@
                     var typeOrder = ['online', 'torrent', 'trailer', 'rating', 'favorite', 'subscribe', 'book', 'reaction', 'other'];
                     var btnTypeIndex = typeOrder.indexOf(btnType);
                     if (btnTypeIndex === -1) btnTypeIndex = 999;
-                    
+
                     if (btnId === 'modss_online_button' || btnId === 'showy_online_button') {
                         var firstNonPriority = targetContainer.find('.full-start__button').not('.button--edit-order, .button--color').filter(function() {
                             var id = getButtonId($(this));
                             return id !== 'modss_online_button' && id !== 'showy_online_button';
                         }).first();
-                        
+
                         if (firstNonPriority.length) {
                             insertBefore = firstNonPriority;
                         }
-                        
+
                         if (btnId === 'showy_online_button') {
                             var modsBtn = targetContainer.find('.full-start__button').filter(function() {
                                 return getButtonId($(this)) === 'modss_online_button';
@@ -1307,22 +1300,22 @@
                         targetContainer.find('.full-start__button').not('.button--edit-order, .button--color').each(function() {
                             var existingBtn = $(this);
                             var existingId = getButtonId(existingBtn);
-                            
+
                             if (existingId === 'modss_online_button' || existingId === 'showy_online_button') {
                                 return true;
                             }
-                            
+
                             var existingType = getButtonType(existingBtn);
                             var existingTypeIndex = typeOrder.indexOf(existingType);
                             if (existingTypeIndex === -1) existingTypeIndex = 999;
-                            
+
                             if (btnTypeIndex < existingTypeIndex) {
                                 insertBefore = existingBtn;
                                 return false;
                             }
                         });
                     }
-                    
+
                     if (insertBefore && insertBefore.length) {
                         btn.insertBefore(insertBefore);
                     } else {
@@ -1331,7 +1324,7 @@
                     visibleButtons.push(btn);
                 }
             });
-            
+
             colors.forEach(function(color) {
                 if (addedColors.indexOf(color.id) === -1) {
                     var colorBtn = createColorButton(color);
@@ -1347,7 +1340,7 @@
                     visibleButtons.push(btn);
                 }
             });
-            
+
             colors.forEach(function(color) {
                 var colorBtn = createColorButton(color);
                 targetContainer.append(colorBtn);
@@ -1363,14 +1356,14 @@
         applyButtonAnimation(visibleButtons);
 
         saveOrder();
-        
+
         if (getColoredLogos()) {
             setTimeout(function() {
                 replaceIcons();
                 setupIconObserver();
             }, 100);
         }
-        
+
         setTimeout(function() {
             if (currentContainer) {
                 setupButtonNavigation(currentContainer);
@@ -1386,16 +1379,16 @@
         var icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
                 '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>' +
             '</svg>';
-        
+
         if (firstBtn) {
             var btnIcon = firstBtn.find('svg').first();
             if (btnIcon.length) {
                 icon = btnIcon.prop('outerHTML');
             }
         }
-        
+
         var hasName = color.name && color.name.trim();
-        var btn = $('<div class="full-start__button selector button--color' + (!hasName ? ' color--no-name' : '') + 
+        var btn = $('<div class="full-start__button selector button--color' + (!hasName ? ' color--no-name' : '') +
                     '" data-color-id="' + color.id + '">' +
             icon +
             (hasName ? '<span>' + color.name + '</span>' : '') +
@@ -1410,7 +1403,7 @@
 
     function openColorMenu(color) {
         var items = [];
-        
+
         color.buttons.forEach(function(btnId) {
             var btn = findButton(btnId);
             if (btn) {
@@ -1418,22 +1411,22 @@
                 var iconElement = btn.find('svg').first();
                 var icon = iconElement.length ? iconElement.prop('outerHTML') : '';
                 var subtitle = btn.attr('data-subtitle') || '';
-                
+
                 var item = {
                     title: displayName.replace(/<[^>]*>/g, ''),
                     button: btn,
                     btnId: btnId
                 };
-                
+
                 if (icon) {
                     item.template = 'selectbox_icon';
                     item.icon = icon;
                 }
-                
+
                 if (subtitle) {
                     item.subtitle = subtitle;
                 }
-                
+
                 items.push(item);
             }
         });
@@ -1452,7 +1445,7 @@
 
     function openColorEditDialog(color) {
         var list = $('<div class="menu-edit-list"></div>');
-        
+
         color.buttons.forEach(function(btnId) {
             var btn = findButton(btnId);
             if (btn) {
@@ -1543,9 +1536,9 @@
             var btnId = $(this).data('btnId');
             newOrder.push(btnId);
         });
-        
+
         color.buttons = newOrder;
-        
+
         var colors = getColors();
         for (var i = 0; i < colors.length; i++) {
             if (colors[i].id === color.id) {
@@ -1554,18 +1547,18 @@
             }
         }
         setColors(colors);
-        
+
         updateColorIcon(color);
     }
 
     function updateColorIcon(color) {
         if (!color.buttons || color.buttons.length === 0) return;
-        
+
         var colorBtn = currentContainer.find('.button--color[data-color-id="' + color.id + '"]');
         if (colorBtn.length) {
             var firstBtnId = color.buttons[0];
             var firstBtn = findButton(firstBtnId);
-            
+
             if (firstBtn) {
                 var iconElement = firstBtn.find('svg').first();
                 if (iconElement.length) {
@@ -1603,12 +1596,18 @@
         var targetContainer = container.find('.full-start-new__buttons');
         if (!targetContainer.length) return false;
 
+        // не трогаем историю
+        try {
+            var enabled = Lampa.Controller.enabled();
+            var name = enabled && enabled.name;
+            if (name === 'history' || name === 'history_row') return false;
+        } catch (e) {}
+
         currentContainer = container;
-        container.find('button--edit-order', 'button--color', 'button--play').remove();
 
         setTimeout(function() {
             var categories = categorizeButtons(container);
-            
+
             var allButtons = []
                 .concat(categories.online)
                 .concat(categories.torrent)
@@ -1646,18 +1645,18 @@
             applyHiddenButtons(filteredButtons);
             applyButtonDisplayModes(filteredButtons);
 
-            targetContainer.children().detach();
-            
+            targetContainer.children('.full-start__button').not('.button--continue-watch, .button--edit-order, .button--color, .button--play').detach();
+
             var visibleButtons = [];
             var itemOrder = getItemOrder();
-            
+
             applyRenamedButtons(allButtons);
             applyButtonDisplayModes(allButtons);
-            
+
             if (itemOrder.length > 0) {
                 var addedColors = [];
                 var addedButtons = [];
-                
+
                 itemOrder.forEach(function(item) {
                     if (item.type === 'color') {
                         var color = colors.find(function(f) { return f.id === item.id; });
@@ -1676,7 +1675,7 @@
                         }
                     }
                 });
-                
+
                 filteredButtons.forEach(function(btn) {
                     var btnId = getButtonId(btn);
                     if (addedButtons.indexOf(btnId) === -1 && !btn.hasClass('hidden')) {
@@ -1685,17 +1684,17 @@
                         var typeOrder = ['online', 'torrent', 'trailer', 'rating', 'favorite', 'subscribe', 'book', 'reaction', 'other'];
                         var btnTypeIndex = typeOrder.indexOf(btnType);
                         if (btnTypeIndex === -1) btnTypeIndex = 999;
-                        
+
                         if (btnId === 'modss_online_button' || btnId === 'showy_online_button') {
                             var firstNonPriority = targetContainer.find('.full-start__button').not('.button--edit-order, .button--color').filter(function() {
                                 var id = getButtonId($(this));
                                 return id !== 'modss_online_button' && id !== 'showy_online_button';
                             }).first();
-                            
+
                             if (firstNonPriority.length) {
                                 insertBefore = firstNonPriority;
                             }
-                            
+
                             if (btnId === 'showy_online_button') {
                                 var modsBtn = targetContainer.find('.full-start__button').filter(function() {
                                     return getButtonId($(this)) === 'modss_online_button';
@@ -1711,22 +1710,22 @@
                             targetContainer.find('.full-start__button').not('.button--edit-order, .button--color').each(function() {
                                 var existingBtn = $(this);
                                 var existingId = getButtonId(existingBtn);
-                                
+
                                 if (existingId === 'modss_online_button' || existingId === 'showy_online_button') {
                                     return true;
                                 }
-                                
+
                                 var existingType = getButtonType(existingBtn);
                                 var existingTypeIndex = typeOrder.indexOf(existingType);
                                 if (existingTypeIndex === -1) existingTypeIndex = 999;
-                                
+
                                 if (btnTypeIndex < existingTypeIndex) {
                                     insertBefore = existingBtn;
                                     return false;
                                 }
                             });
                         }
-                        
+
                         if (insertBefore && insertBefore.length) {
                             btn.insertBefore(insertBefore);
                         } else {
@@ -1735,7 +1734,7 @@
                         visibleButtons.push(btn);
                     }
                 });
-                
+
                 colors.forEach(function(color) {
                     if (addedColors.indexOf(color.id) === -1) {
                         var colorBtn = createColorButton(color);
@@ -1749,7 +1748,7 @@
                     targetContainer.append(colorBtn);
                     visibleButtons.push(colorBtn);
                 });
-                
+
                 filteredButtons.forEach(function(btn) {
                     if (!btn.hasClass('hidden')) {
                         targetContainer.append(btn);
@@ -1764,14 +1763,14 @@
             if (viewmode === 'always') targetContainer.addClass('always-text');
 
             applyButtonAnimation(visibleButtons);
-            
+
             if (getColoredLogos()) {
                 setTimeout(function() {
                     replaceIcons();
                     setupIconObserver();
                 }, 100);
             }
-            
+
             setTimeout(function() {
                 setupButtonNavigation(container);
             }, 100);
@@ -1782,26 +1781,71 @@
 
     // ========== НАВИГАЦИЯ И ОБНОВЛЕНИЕ ==========
 
-    function setupButtonNavigation(container) {
-        if (!Lampa.Controller || typeof Lampa.Controller.toggle !== 'function') return;
+    function rebuildCollection(container) {
+        if (!Lampa.Controller || !Lampa.Controller.collection || typeof Lampa.Controller.collection.set !== 'function') return;
         try {
-            var enabled = Lampa.Controller.enabled();
-            var name = enabled && enabled.name ? enabled.name : 'full_start';
-            if (name === 'full_start' || name === 'content' || name === 'history') {
-                Lampa.Controller.toggle(name);
-            } else {
+            var buttons = container.find('.full-start-new__buttons .full-start__button')
+                .not('.hidden, .button--edit-order, .button--continue-watch, .continue--online, .continue--torrent')
+                .toArray();
+            if (buttons.length) {
+                Lampa.Controller.collection.set('full_start', buttons);
+            }
+        } catch (e) {}
+    }
+
+    function focusFirstButton(container) {
+        try {
+            var first = container.find('.full-start-new__buttons .full-start__button')
+                .not('.hidden, .button--edit-order')
+                .first();
+            if (!first.length) return;
+            container.find('.full-start__button.focus').removeClass('focus');
+            first.addClass('focus');
+            if (Lampa.Controller && Lampa.Controller.collection && typeof Lampa.Controller.collection.set === 'function') {
+                Lampa.Controller.collection.set('full_start', first);
+            }
+            if (Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
                 Lampa.Controller.toggle('full_start');
             }
         } catch (e) {}
     }
 
+    function setupButtonNavigation(container) {
+        if (!Lampa.Controller || typeof Lampa.Controller.toggle !== 'function') return;
+        try {
+            var enabled = Lampa.Controller.enabled();
+            var name = enabled && enabled.name ? enabled.name : 'full_start';
+
+            if (name === 'history' || name === 'history_row') return;
+
+            rebuildCollection(container);
+
+            if (name === 'content') {
+                Lampa.Controller.toggle('full_start');
+            } else {
+                Lampa.Controller.toggle(name);
+            }
+
+            setTimeout(function() {
+                var focused = container.find('.full-start__button.focus');
+                if (!focused.length || focused.hasClass('hidden')) {
+                    focusFirstButton(container);
+                }
+            }, 50);
+        } catch (e) {}
+    }
+
     function refreshController() {
         if (!Lampa.Controller || typeof Lampa.Controller.toggle !== 'function') return;
-        
+
         setTimeout(function() {
             try {
-                Lampa.Controller.toggle('full_start');
-                
+                var enabled = Lampa.Controller.enabled();
+                var name = enabled && enabled.name ? enabled.name : 'full_start';
+                if (name !== 'history' && name !== 'history_row') {
+                    Lampa.Controller.toggle(name === 'content' ? 'full_start' : name);
+                }
+
                 if (currentContainer) {
                     setTimeout(function() {
                         setupButtonNavigation(currentContainer);
@@ -1819,7 +1863,7 @@
             '.btns-plugin-open .modal .modal__content { max-width: 27.5em !important; width: 27.5em !important; top: 5% !important; margin-left: auto !important; margin-right: auto !important; left: 50% !important; transform: translateX(-50%) !important; position: relative !important; }' +
             '.btns-plugin-open .modal .modal__body { max-height: 78vh !important; overflow-y: auto !important; }' +
             '@media screen and (max-width: 520px) { .btns-plugin-open .modal .modal__content { width: 96vw !important; max-width: 96vw !important; left: 2vw !important; transform: none !important; margin-left: 0 !important; margin-right: 0 !important; } }' +
-            '.full-start-new__buttons .full-start__button { opacity: 0; }' +
+            '.full-start-new__buttons .full-start__button { opacity: 1; }' +
             '.full-start__button.hidden { display: none !important; }' +
             '.button--color { cursor: pointer; }' +
             '.full-start-new__buttons { ' +
@@ -1853,7 +1897,7 @@
             '}' +
             '.full-start-new__buttons .full-start__button.button-mode-3 span {' +
                 'display: inline !important;' +
-            '}' +         
+            '}' +
             '.colored-logos-switch, .viewmode-switch { background: rgba(100,100,255,0.3); margin: 0 0 1em 0; border-radius: 0.3em; }' +
             '.colored-logos-switch.focus, .viewmode-switch.focus { border: 3px solid rgba(255,255,255,0.8); }' +
             '.menu-edit-list__delete, .menu-edit-list__rename, .menu-edit-list__edit-content { width: 2.4em; height: 2.4em; display: flex; align-items: center; justify-content: center; cursor: pointer; }' +
@@ -1891,7 +1935,6 @@
         '</style>');
         $('body').append(style);
 
-        // Слушаем событие "full" для перехвата рендеринга карточки
         Lampa.Listener.follow('full', function(e) {
             if (e.type !== 'complite') return;
 
@@ -1921,16 +1964,13 @@
                 }
             }, 400);
 
-            // Навешиваем обработчик долгого нажатия для всех кнопок (как в оригинале)
             setTimeout(function() {
                 try {
                     var buttons = container.find('.full-start__button');
                     buttons.off("hover:long").on("hover:long", function() {
                         openEditor(container);
                     });
-                } catch (e) {
-                    // Игнорируем ошибки
-                }
+                } catch (e) {}
             }, 100);
         });
     }
