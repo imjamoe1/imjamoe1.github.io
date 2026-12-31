@@ -850,6 +850,14 @@ function getMovieTitles(movie) {
         `;
 
         var btn = $(html);
+        btn.on('hover:focus', function () {
+            $(this).css('color', '#000');
+            $(this).find('div').css('color', '#000');
+        });
+        btn.on('hover:blur', function () {
+            $(this).css('color', '');
+            $(this).find('div').css('color', '');
+        });
         btn.on('hover:enter', function () {
             handleContinueClick(movie, this, params);
         });
