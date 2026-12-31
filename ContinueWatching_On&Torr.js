@@ -815,7 +815,7 @@ function getMovieTitles(movie) {
     }
 
         var isOnline = type === 'online';
-        var color = isOnline ? '#ffffff' : '#ffffff';
+        var color = isOnline ? 'currentColor' : 'currentColor';
         //var color = isOnline ? '#2196f3' : '#35c759';
         var labelText = isOnline ? 'Online' : 'Torrent';
 
