@@ -857,21 +857,6 @@ function getMovieTitles(movie) {
         return btn;
     }
 
-    function addContinueStyles() {
-        if (document.getElementById('continue-watch-styles')) return;
-        var css = `
-            .button--continue-watch.focus,
-            .button--continue-watch.focus .button--continue-watch__label,
-            .button--continue-watch.focus > div {
-                color: #000 !important;
-            }
-            .button--continue-watch.focus svg circle {
-                stroke: #000 !important;
-            }
-        `;
-        $('<style id="continue-watch-styles" type="text/css">').text(css).appendTo('head');
-    }
-
     function setupContinueButton() {
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite') {
@@ -956,7 +941,6 @@ function getMovieTitles(movie) {
 
     function add() {
         ensureStorageSync();
-        addContinueStyles();
         patchPlayer();
 
         try {
