@@ -843,7 +843,7 @@ function getMovieTitles(movie) {
         var stableId = isOnline ? 'continue_watch_online' : 'continue_watch_torrent';
 
         var html = `
-            <div id="${uniqueId}" data-stable-id="${stableId}" class="full-start__button selector button--continue-watch ${uniqueClass} button--continue-watch-${type}" data-type="${type}" style="padding-left:1em; color:${color}; display:flex; align-items:center;">
+            <div id="${uniqueId}" data-stable-id="${stableId}" class="full-start__button selector button--continue-watch ${uniqueClass} button--continue-watch-${type}" data-type="${type}" style="padding-left:1em; display:flex; align-items:center;">
                 ${svgIcon}
                 <div>${labelText}</div>
             </div>
