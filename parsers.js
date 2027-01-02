@@ -1,4 +1,3 @@
-
 (function () {
     'use strict';
 
@@ -51,10 +50,9 @@
             lme_parser_status_unknown: { ru: 'Не проверен', en: 'Unchecked', uk: 'Не перевірено', zh: '未检查' },
             lme_parser_status_checking: { ru: 'Проверка...', en: 'Checking...', uk: 'Перевірка...', zh: '检查中...' },
             lme_parser_add: { ru: '＋ Добавить свой парсер', en: '＋ Add custom parser', uk: '＋ Додати власний парсер', zh: '＋ 添加自定义解析器' },
-            lme_parser_hide: { ru: 'Скрыть', en: 'Hide', uk: 'Приховати', zh: '隐藏' },
-            lme_parser_show: { ru: 'Показать скрытые', en: 'Show hidden', uk: 'Показати приховані', zh: '显示隐藏项' },
-            lme_parser_unhide: { ru: 'Вернуть', en: 'Restore', uk: 'Повернути', zh: '恢复' },
             lme_parser_delete: { ru: 'Удалить', en: 'Delete', uk: 'Видалити', zh: '删除' },
+            lme_parser_show: { ru: 'Показать удалённые', en: 'Show deleted', uk: 'Показати видалені', zh: '显示已删除' },
+            lme_parser_unhide: { ru: 'Вернуть', en: 'Restore', uk: 'Повернути', zh: '恢复' },
             lme_parser_name: { ru: 'Название', en: 'Name', uk: 'Назва', zh: '名称' },
             lme_parser_url: { ru: 'Ссылка / адрес парсера', en: 'Parser URL / address', uk: 'Посилання / адреса парсера', zh: '解析器地址' },
             lme_parser_key: { ru: 'API-ключ (если нужен)', en: 'API key (if required)', uk: 'API-ключ (якщо потрібен)', zh: 'API密钥（如需要）' },
@@ -62,8 +60,7 @@
             lme_parser_save: { ru: 'Сохранить', en: 'Save', uk: 'Зберегти', zh: '保存' },
             lme_parser_cancel: { ru: 'Отмена', en: 'Cancel', uk: 'Скасувати', zh: '取消' },
             lme_parser_added: { ru: 'Парсер добавлен', en: 'Parser added', uk: 'Парсер додано', zh: '解析器已添加' },
-            lme_parser_invalid: { ru: 'Укажите название и корректный адрес парсера', en: 'Enter a name and a valid parser address', uk: 'Вкажіть назву та коректну адресу парсера', zh: '请输入名称和有效地址' },
-            lme_parser_confirm_delete: { ru: 'Удалить пользовательский парсер?', en: 'Delete this custom parser?', uk: 'Видалити користувацький парсер?', zh: '删除此自定义解析器？' }
+            lme_parser_invalid: { ru: 'Укажите название и корректный адрес парсера', en: 'Enter a name and a valid parser address', uk: 'Вкажіть назву та коректну адресу парсера', zh: '请输入名称和有效地址' }
         });
     }
 
@@ -85,6 +82,13 @@
         var hidden = getHiddenParsers();
         return allParsers().filter(function (parser) {
             return hidden.indexOf(parser.id) === -1;
+        });
+    }
+
+    function deletedBuiltinParsers() {
+        var hidden = getHiddenParsers();
+        return parsersInfo.filter(function (parser) {
+            return hidden.indexOf(parser.id) !== -1;
         });
     }
 
@@ -226,6 +230,25 @@
         );
     }
 
+    function deleteParserById(id) {
+        var builtin = parsersInfo.some(function (p) { return p.id === id; });
+
+        if (builtin) {
+            var hidden = getHiddenParsers();
+            if (hidden.indexOf(id) === -1) hidden.push(id);
+            Lampa.Storage.set(HIDDEN_KEY, hidden);
+        } else {
+            var custom = getCustomParsers().filter(function (p) {
+                return p.id !== id;
+            });
+            Lampa.Storage.set(CUSTOM_KEY, custom);
+        }
+
+        if (getSelectedParserId() === id) {
+            Lampa.Storage.set(STORAGE_KEY, NO_PARSER_ID);
+        }
+    }
+
     function openAddParser() {
         var html = $('<div class="pubtorr-parser-form">' +
             '<label>' + tr('lme_parser_name') +
@@ -279,14 +302,14 @@
             Lampa.Storage.set(CUSTOM_KEY, custom);
 
             Lampa.Modal.close();
-            openParserModal();
+            openParserModal(false);
 
             if (Lampa.Noty) Lampa.Noty.show(tr('lme_parser_added'));
         });
 
         html.find('.parser-cancel').on('hover:enter', function () {
             Lampa.Modal.close();
-            openParserModal();
+            openParserModal(false);
         });
 
         Lampa.Modal.open({
@@ -295,18 +318,16 @@
             size: 'medium',
             onBack: function () {
                 Lampa.Modal.close();
-                openParserModal();
+                openParserModal(false);
             }
         });
     }
 
-    function openParserModal(showHidden) {
+    function openParserModal(showDeleted) {
         var hidden = getHiddenParsers();
 
-        var parsers = showHidden
-            ? allParsers().filter(function (p) {
-                return hidden.indexOf(p.id) !== -1;
-            })
+        var parsers = showDeleted
+            ? deletedBuiltinParsers()
             : visibleParsers();
 
         var selectedId = getSelectedParserId();
@@ -328,8 +349,8 @@
             '<div class="selector pubtorr-parser-action parser-add">' +
             tr('lme_parser_add') + '</div>' +
 
-            '<div class="selector pubtorr-parser-action parser-hidden">' +
-            (showHidden ? tr('lme_parser_cancel') : tr('lme_parser_show')) +
+            '<div class="selector pubtorr-parser-action parser-deleted">' +
+            (showDeleted ? tr('lme_parser_cancel') : tr('lme_parser_show')) +
             '</div></div>' +
 
             '<div class="pubtorr-parser-modal__list"></div>' +
@@ -346,7 +367,7 @@
         function renderList() {
             list.empty();
 
-            if (!showHidden) {
+            if (!showDeleted) {
                 var none = $('<div class="pubtorr-parser-modal__item selector status-unknown" data-parser-id="' +
                     NO_PARSER_ID + '">' +
                     '<div class="pubtorr-parser-modal__name">' +
@@ -376,64 +397,23 @@
                 item.find('.pubtorr-parser-modal__name').text(parser.name);
                 item.find('.pubtorr-parser-modal__address').text(parser.settings.url);
 
-                if (showHidden) {
+                if (showDeleted) {
                     var restore = $('<span class="selector parser-inline-action">' +
                         tr('lme_parser_unhide') + '</span>');
 
-                    restore.on('hover:enter', function () {
+                    restore.on('hover:enter', function (e) {
+                        e.stopPropagation();
                         var arr = getHiddenParsers().filter(function (id) {
                             return id !== parser.id;
                         });
 
                         Lampa.Storage.set(HIDDEN_KEY, arr);
                         Lampa.Modal.close();
-                        openParserModal(false);
+                        openParserModal(true);
                     });
 
                     item.find('.pubtorr-parser-modal__manage').append(restore);
                 } else {
-                    var hide = $('<span class="selector parser-inline-action">' +
-                        tr('lme_parser_hide') + '</span>');
-
-                    hide.on('hover:enter', function () {
-                        var arr = getHiddenParsers();
-
-                        if (arr.indexOf(parser.id) === -1) arr.push(parser.id);
-
-                        Lampa.Storage.set(HIDDEN_KEY, arr);
-
-                        if (getSelectedParserId() === parser.id) {
-                            Lampa.Storage.set(STORAGE_KEY, NO_PARSER_ID);
-                        }
-
-                        Lampa.Modal.close();
-                        openParserModal(false);
-                    });
-
-                    item.find('.pubtorr-parser-modal__manage').append(hide);
-
-                    if (parser.id.indexOf('custom_') === 0) {
-                        var del = $('<span class="selector parser-inline-action parser-delete">' +
-                            tr('lme_parser_delete') + '</span>');
-
-                        del.on('hover:enter', function () {
-                            var arr = getCustomParsers().filter(function (p) {
-                                return p.id !== parser.id;
-                            });
-
-                            Lampa.Storage.set(CUSTOM_KEY, arr);
-
-                            if (getSelectedParserId() === parser.id) {
-                                Lampa.Storage.set(STORAGE_KEY, NO_PARSER_ID);
-                            }
-
-                            Lampa.Modal.close();
-                            openParserModal(false);
-                        });
-
-                        item.find('.pubtorr-parser-modal__manage').append(del);
-                    }
-
                     item.on('hover:enter', function () {
                         Lampa.Storage.set(STORAGE_KEY, parser.id);
                         updateCurrent(modal, parser.id, parsers);
@@ -443,9 +423,21 @@
                         list.find('.pubtorr-parser-modal__item').removeClass('is-selected');
                         item.addClass('is-selected');
                     });
+
+                    var del = $('<span class="selector parser-inline-action parser-delete">' +
+                        tr('lme_parser_delete') + '</span>');
+
+                    del.on('hover:enter', function (e) {
+                        e.stopPropagation();
+                        deleteParserById(parser.id);
+                        Lampa.Modal.close();
+                        openParserModal(false);
+                    });
+
+                    item.find('.pubtorr-parser-modal__manage').append(del);
                 }
 
-                if (parser.id === selectedId) item.addClass('is-selected');
+                if (parser.id === selectedId && !showDeleted) item.addClass('is-selected');
 
                 list.append(item);
             });
@@ -459,9 +451,9 @@
             openAddParser();
         });
 
-        modal.find('.parser-hidden').on('hover:enter', function () {
+        modal.find('.parser-deleted').on('hover:enter', function () {
             Lampa.Modal.close();
-            openParserModal(!showHidden);
+            openParserModal(!showDeleted);
         });
 
         modal.find('.parser-refresh').on('hover:enter', function () {
@@ -483,7 +475,7 @@
         function runChecks(force) {
             var healthEnabled = Lampa.Storage.get(HEALTH_KEY, true);
 
-            if (!healthEnabled || showHidden) return;
+            if (!healthEnabled || showDeleted) return;
 
             var checkList = parsers.slice();
 
