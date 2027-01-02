@@ -398,15 +398,23 @@
                 item.find('.pubtorr-parser-modal__address').text(parser.settings.url);
 
                 if (showDeleted) {
-                    var restore = $('<span class="selector parser-inline-action">' +
+                    var restore = $('<span class="parser-inline-action">' +
                         tr('lme_parser_unhide') + '</span>');
 
-                    restore.on('hover:enter', function (e) {
+                    restore.on('click', function (e) {
                         e.stopPropagation();
                         var arr = getHiddenParsers().filter(function (id) {
                             return id !== parser.id;
                         });
+                        Lampa.Storage.set(HIDDEN_KEY, arr);
+                        Lampa.Modal.close();
+                        openParserModal(true);
+                    });
 
+                    item.on('hover:long', function () {
+                        var arr = getHiddenParsers().filter(function (id) {
+                            return id !== parser.id;
+                        });
                         Lampa.Storage.set(HIDDEN_KEY, arr);
                         Lampa.Modal.close();
                         openParserModal(true);
@@ -424,10 +432,16 @@
                         item.addClass('is-selected');
                     });
 
-                    var del = $('<span class="selector parser-inline-action parser-delete">' +
+                    item.on('hover:long', function () {
+                        deleteParserById(parser.id);
+                        Lampa.Modal.close();
+                        openParserModal(false);
+                    });
+
+                    var del = $('<span class="parser-inline-action parser-delete">' +
                         tr('lme_parser_delete') + '</span>');
 
-                    del.on('hover:enter', function (e) {
+                    del.on('click', function (e) {
                         e.stopPropagation();
                         deleteParserById(parser.id);
                         Lampa.Modal.close();
@@ -582,7 +596,7 @@
             '.pubtorr-parser-modal__name{font-size:1em}' +
             '.pubtorr-parser-modal__address,.pubtorr-parser-modal__status{font-size:.78em;opacity:.65;overflow-wrap:anywhere}' +
             '.pubtorr-parser-modal__manage{display:flex;gap:.45em;flex-wrap:wrap}' +
-            '.parser-inline-action{font-size:.8em;padding:.35em .55em}' +
+            '.parser-inline-action{font-size:.8em;padding:.35em .55em;cursor:pointer}' +
             '.parser-delete{color:#ff7777}' +
             '.pubtorr-parser-modal__legend{display:flex;gap:.7em 1em;flex-wrap:wrap;font-size:.8em;opacity:.7}' +
             '.pubtorr-parser-modal__legend span:before{content:"";display:inline-block;width:.5em;height:.5em;border-radius:50%;margin-right:.4em;background:var(--parser-status,#888)}' +
